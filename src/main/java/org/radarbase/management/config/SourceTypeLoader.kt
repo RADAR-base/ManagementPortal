@@ -9,6 +9,7 @@ import org.springframework.boot.CommandLineRunner
 import org.springframework.stereotype.Component
 import org.springframework.web.client.RestClientException
 import org.springframework.web.client.RestTemplate
+import org.springframework.web.client.getForEntity
 
 /**
  * Upon start of Spring application, this class automatically import the source-types provided by
@@ -32,7 +33,7 @@ class SourceTypeLoader : CommandLineRunner {
             val restTemplate = RestTemplate()
             log.debug("Requesting source-types from catalog server...")
             val catalogues = restTemplate
-                .getForEntity(catalogServerUrl, SourceTypeResponse::class.java)
+                .getForEntity<SourceTypeResponse>(catalogServerUrl)
             val catalogueDto = catalogues.body
             if (catalogueDto == null) {
                 log.warn("Catalog Service {} returned empty response", catalogServerUrl)
@@ -43,7 +44,22 @@ class SourceTypeLoader : CommandLineRunner {
             addNonNull(catalogSourceTypes, catalogueDto.activeSources)
             addNonNull(catalogSourceTypes, catalogueDto.monitorSources)
             addNonNull(catalogSourceTypes, catalogueDto.connectorSources)
-            sourceTypeService!!.saveSourceTypesFromCatalogServer(catalogSourceTypes)
+
+            // Filter based on availableSourceTypes from configMap
+            val availableSourceTypes = managementPortalProperties.catalogueServer.availableSourceTypes
+            val filteredSourceTypes = if (!availableSourceTypes.isNullOrEmpty()) {
+                log.info("Filtering source types based on availableSourceTypes: {}", availableSourceTypes)
+                catalogSourceTypes.filter { sourceType ->
+                    val sourceTypeKey = "${sourceType.vendor}_${sourceType.model}_${sourceType.version}"
+                    availableSourceTypes.contains(sourceTypeKey)
+                }
+            } else {
+                log.info("No filtering applied, using all source types from catalog")
+                catalogSourceTypes
+            }
+
+            log.info("Importing {} source-types from catalog server", filteredSourceTypes.size)
+            sourceTypeService!!.saveSourceTypesFromCatalogServer(filteredSourceTypes)
         } catch (e: RestClientException) {
             log.warn(
                 "Cannot fetch source types from Catalog Service at {}: {}", catalogServerUrl,

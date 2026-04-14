@@ -150,6 +150,10 @@ managementportal:
   catalogueServer:
     enableAutoImport: false
     serverUrl: http://catalogue-server:8080
+    available-source-types:
+      - "ANDROID_PHONE_1.0.0"
+      - "RADAR_aRMT-App_1.5.0"
+      - "RADAR_pRMT_1.0.0"
   identityServer:
     internal: true
     adminEmail: admin@example.com

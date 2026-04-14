@@ -74,10 +74,15 @@ class MailService(
         val locale = Locale.forLanguageTag(user.langKey)
         val context = Context(locale)
         context.setVariable(USER, user)
+        val baseUrlValue = if (managementPortalProperties.common.useConsole)
+            managementPortalProperties.common.consoleBaseUrl
+        else
+            managementPortalProperties.common.managementPortalBaseUrl
         context.setVariable(
             BASE_URL,
-            managementPortalProperties.common.managementPortalBaseUrl
+            baseUrlValue
         )
+        context.setVariable(USE_CONSOLE, managementPortalProperties.common.useConsole)
         val content = templateEngine.process("activationEmail", context)
         val subject = messageSource.getMessage("email.activation.title", null, locale)
         sendEmail(user.email, subject, content, isMultipart = false, isHtml = true)
@@ -93,10 +98,15 @@ class MailService(
         val locale = Locale.forLanguageTag(user.langKey)
         val context = Context(locale)
         context.setVariable(USER, user)
+        val baseUrlValue = if (managementPortalProperties.common.useConsole)
+            managementPortalProperties.common.consoleBaseUrl
+        else
+            managementPortalProperties.common.managementPortalBaseUrl
         context.setVariable(
             BASE_URL,
-            managementPortalProperties.common.managementPortalBaseUrl
+            baseUrlValue
         )
+        context.setVariable(USE_CONSOLE, managementPortalProperties.common.useConsole)
         context.setVariable(EXPIRY, Duration.ofSeconds(duration).toHours())
         val content = templateEngine.process("creationEmail", context)
         val subject = messageSource.getMessage("email.activation.title", null, locale)
@@ -114,10 +124,15 @@ class MailService(
         val locale = Locale.forLanguageTag(user.langKey)
         val context = Context(locale)
         context.setVariable(USER, user)
+        val baseUrlValue = if (managementPortalProperties.common.useConsole)
+            managementPortalProperties.common.consoleBaseUrl
+        else
+            managementPortalProperties.common.managementPortalBaseUrl
         context.setVariable(
             BASE_URL,
-            managementPortalProperties.common.managementPortalBaseUrl
+            baseUrlValue
         )
+        context.setVariable(USE_CONSOLE, managementPortalProperties.common.useConsole)
         val content = templateEngine.process("creationEmail", context)
         val subject = messageSource.getMessage("email.activation.title", null, locale)
         sendEmail(email, subject, content, false, true)
@@ -152,10 +167,15 @@ class MailService(
         val locale = Locale.forLanguageTag(user.langKey)
         val context = Context(locale)
         context.setVariable(USER, user)
+        val baseUrlValue = if (managementPortalProperties.common.useConsole)
+            managementPortalProperties.common.consoleBaseUrl
+        else
+            managementPortalProperties.common.managementPortalBaseUrl
         context.setVariable(
             BASE_URL,
-            managementPortalProperties.common.managementPortalBaseUrl
+            baseUrlValue
         )
+        context.setVariable(USE_CONSOLE, managementPortalProperties.common.useConsole)
         val content = templateEngine.process("passwordResetEmail", context)
         val subject = messageSource.getMessage("email.reset.title", null, locale)
         sendEmail(user.email, subject, content, false, true)
@@ -165,6 +185,7 @@ class MailService(
         private val log = LoggerFactory.getLogger(MailService::class.java)
         private const val USER = "user"
         private const val BASE_URL = "baseUrl"
+        private const val USE_CONSOLE = "useConsole"
         private const val EXPIRY = "expiry"
         private const val RECOVERY_LINK = "recoveryLink"
     }

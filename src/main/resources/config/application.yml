@@ -121,7 +121,6 @@ managementportal:
     requireAal2: false
   siteSettings:
     hiddenSubjectFields: [ ]
-
 # ===================================================================
 # JHipster specific properties
 #

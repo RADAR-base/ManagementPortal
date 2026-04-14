@@ -19,8 +19,10 @@
             Please click on this link below to activate your account by resetting your password.
         </p>
         <p>
-            <a th:href="@{|${baseUrl}/#/activate?key=${user.activationKey}|}"
+            <a th:if="${!useConsole}" th:href="@{|${baseUrl}/#/activate?key=${user.activationKey}|}"
                th:text="@{|${baseUrl}/#/activate?key=${user.activationKey}|}">Activation Link</a>
+            <a th:if="${useConsole}" th:href="@{|${baseUrl}/activate?key=${user.activationKey}|}"
+               th:text="@{|${baseUrl}/activate?key=${user.activationKey}|}">Activation Link</a>
         </p>
         <p th:text="#{email.activation.expiry(${user.expiry})}">
         </p>
