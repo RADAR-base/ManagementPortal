@@ -305,12 +305,16 @@ internal class SourceResourceIntTest(
         val other = projectRepository.findAll().first { it.id != project.id }
         sourceRepository.saveAndFlush(source)
         val mvc = projectAdminOfRadar()
-        for (ref in listOf(projectRef(other.id!!, project.projectName!!), projectRef(other.id!!, other.projectName!!))) {
+        val cases = listOf(
+            projectRef(other.id!!, project.projectName!!) to MockMvcResultMatchers.status().isBadRequest(),
+            projectRef(other.id!!, other.projectName!!) to MockMvcResultMatchers.status().isForbidden(),
+        )
+        for ((ref, expected) in cases) {
             val dto = sourceMapper.sourceToSourceDTO(sourceRepository.findById(source.id!!).get()).also { it.project = ref }
             mvc.perform(
                 MockMvcRequestBuilders.put("/api/sources").contentType(TestUtil.APPLICATION_JSON_UTF8)
                     .content(TestUtil.convertObjectToJsonBytes(dto))
-            ).andExpect(MockMvcResultMatchers.status().is4xxClientError())
+            ).andExpect(expected)
         }
         sourceRepository.flush()
         Assertions.assertThat(sourceRepository.findById(source.id!!).get().project!!.id).isEqualTo(project.id)
