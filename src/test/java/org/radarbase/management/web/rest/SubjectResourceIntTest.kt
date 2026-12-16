@@ -1,6 +1,7 @@
 package org.radarbase.management.web.rest
 
 import org.assertj.core.api.Assertions
+import org.assertj.core.api.Assertions.assertThat
 import org.hamcrest.Matchers
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeEach
@@ -81,8 +82,9 @@ internal class SubjectResourceIntTest(
     }
 
     /**
-     * Several tests commit their data. Roll back what is left of the test's own transaction, then remove the
-     * fixture subjects in a transaction that is committed, so later tests start clean.
+     * Several tests commit their data. End the test's own transaction (it commits if the test flagged it
+     * for commit, otherwise it rolls back), then remove the fixture subjects in a new transaction that is
+     * committed, so later tests start clean.
      */
     @org.junit.jupiter.api.AfterEach
     fun removeCommittedSubjects() {
@@ -229,6 +231,89 @@ internal class SubjectResourceIntTest(
         Assertions.assertThat(activeProjectName(subjectOfA)).isEqualTo("radar")
     }
 
+    private fun moveAsSysAdmin(subject: SubjectDTO, target: org.radarbase.management.domain.Project) = runBlocking {
+        subjectService.updateSubject(asUpdate(subject, target))
+    }
+
+    @Test
+    @Transactional
+    @Throws(Exception::class)
+    fun adminOfAcannotActOnSubjectMovedFromAtoB(): Unit = runBlocking {
+        val a = projectByName("radar")
+        val b = projectByName("Radar-Pilot-01")
+        val subject = subjectDtoIn("radar")
+        moveAsSysAdmin(subject, b)
+        assertThat(activeProjectName(subject)).isEqualTo("Radar-Pilot-01")
+        val aAdmin = projectAdminMockMvc(a)
+        // cannot move it back, discontinue or delete it
+        perform(
+            MockMvcRequestBuilders.put("/api/subjects").contentType(TestUtil.APPLICATION_JSON_UTF8)
+                .content(TestUtil.convertObjectToJsonBytes(asUpdate(subject, a))),
+            aAdmin,
+        ).andExpect(MockMvcResultMatchers.status().isForbidden())
+        perform(
+            MockMvcRequestBuilders.put("/api/subjects/discontinue").contentType(TestUtil.APPLICATION_JSON_UTF8)
+                .content(TestUtil.convertObjectToJsonBytes(asUpdate(subject, a))),
+            aAdmin,
+        ).andExpect(MockMvcResultMatchers.status().isForbidden())
+        perform(MockMvcRequestBuilders.delete("/api/subjects/{login}", subject.login), aAdmin)
+            .andExpect(MockMvcResultMatchers.status().isForbidden())
+        assertThat(subjectRepository.findById(subject.id!!).get().removed).isFalse()
+        assertThat(activeProjectName(subject)).isEqualTo("Radar-Pilot-01")
+        // but still reads it, as a former project
+        perform(MockMvcRequestBuilders.get("/api/subjects/{login}/revisions", subject.login), aAdmin)
+            .andExpect(MockMvcResultMatchers.status().isOk())
+    }
+
+    @Test
+    @Transactional
+    @Throws(Exception::class)
+    fun adminOfAcanActOnSubjectMovedFromBtoA(): Unit = runBlocking {
+        val a = projectByName("radar")
+        val b = projectByName("Radar-Pilot-01")
+        val subject = subjectDtoIn("Radar-Pilot-01")
+        moveAsSysAdmin(subject, a)
+        val aAdmin = projectAdminMockMvc(a)
+        perform(
+            MockMvcRequestBuilders.put("/api/subjects").contentType(TestUtil.APPLICATION_JSON_UTF8)
+                .content(TestUtil.convertObjectToJsonBytes(asUpdate(subject, a))),
+            aAdmin,
+        ).andExpect(MockMvcResultMatchers.status().isOk())
+        perform(
+            MockMvcRequestBuilders.put("/api/subjects/discontinue").contentType(TestUtil.APPLICATION_JSON_UTF8)
+                .content(TestUtil.convertObjectToJsonBytes(asUpdate(subject, a))),
+            aAdmin,
+        ).andExpect(MockMvcResultMatchers.status().isOk())
+        assertThat(b.projectName).isEqualTo("Radar-Pilot-01")
+    }
+
+    @Test
+    @Transactional
+    @Throws(Exception::class)
+    fun adminOfAcannotTakeSourceOfSubjectInB(): Unit = runBlocking {
+        val a = projectByName("radar")
+        val createdSource = sourceService.save(createSource())
+        val bDto = SubjectServiceTest.createEntityDTO()
+        bDto.project!!.id = projectByName("Radar-Pilot-01").id
+        bDto.project!!.projectName = "Radar-Pilot-01"
+        bDto.sources = setOf(
+            MinimalSourceDetailsDTO().id(createdSource.id).sourceName(createdSource.sourceName)
+                .sourceTypeId(createdSource.sourceType?.id).sourceId(createdSource.sourceId!!)
+        )
+        val subjectOfB = subjectService.createSubject(bDto)!!
+        val subjectOfA = subjectDtoIn("radar")
+        val update = asUpdate(subjectOfA, a)
+        update.sources = bDto.sources
+        perform(
+            MockMvcRequestBuilders.put("/api/subjects").contentType(TestUtil.APPLICATION_JSON_UTF8)
+                .content(TestUtil.convertObjectToJsonBytes(update)),
+            projectAdminMockMvc(a),
+        ).andExpect(MockMvcResultMatchers.status().isForbidden())
+        assertThat(subjectRepository.findById(subjectOfB.id!!).get().sources.map { it.sourceId })
+            .contains(createdSource.sourceId)
+        assertThat(subjectRepository.findById(subjectOfA.id!!).get().sources).isEmpty()
+    }
+
     @Test
     @Transactional
     @Throws(Exception::class)
@@ -238,10 +323,18 @@ internal class SubjectResourceIntTest(
         dto.project!!.id = null
         dto.project!!.projectName = "no-such-project"
         val body = TestUtil.convertObjectToJsonBytes(dto)
-        perform(
+        val unknown = perform(
             MockMvcRequestBuilders.post("/api/subjects").contentType(TestUtil.APPLICATION_JSON_UTF8).content(body),
             projectAdminMockMvc(a),
-        ).andExpect(MockMvcResultMatchers.status().isForbidden())
+        ).andExpect(MockMvcResultMatchers.status().isForbidden()).andReturn().response.contentAsString
+        dto.project!!.projectName = "Radar-Pilot-01" // exists, but the caller has no access
+        val inaccessible = perform(
+            MockMvcRequestBuilders.post("/api/subjects").contentType(TestUtil.APPLICATION_JSON_UTF8)
+                .content(TestUtil.convertObjectToJsonBytes(dto)),
+            projectAdminMockMvc(a),
+        ).andExpect(MockMvcResultMatchers.status().isForbidden()).andReturn().response.contentAsString
+        assertThat(unknown.replace(Regex("\"timestamp\":\"[^\"]*\""), "")).isEqualTo(inaccessible.replace(Regex("\"timestamp\":\"[^\"]*\""), ""))
+        assertThat(unknown).doesNotContain("Radar-Pilot-01").doesNotContain("no-such-project")
         perform(
             MockMvcRequestBuilders.post("/api/subjects").contentType(TestUtil.APPLICATION_JSON_UTF8).content(body),
         ).andExpect(MockMvcResultMatchers.status().isBadRequest())

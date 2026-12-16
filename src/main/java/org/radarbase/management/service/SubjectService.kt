@@ -188,6 +188,17 @@ class SubjectService(
             return createSubject(newSubjectDto)
         }
         val subjectFromDb = ensureSubject(newSubjectDto)
+        // a source in the body must already be this subject's, or be unassigned and in the target project
+        newSubjectDto.sources.forEach { sourceDto ->
+            val source = sourceRepository.findOneBySourceId(sourceDto.sourceId) ?: return@forEach
+            val owner = source.subject
+            val allowed = if (owner == null) {
+                source.project?.id != null && source.project?.id == newSubjectDto.project?.id
+            } else {
+                owner.id == subjectFromDb.id
+            }
+            if (!allowed) throw NotAuthorizedException("Not authorized for this request")
+        }
         val existingSources = subjectFromDb.sources.toMutableSet()
         // set only the devices assigned to a subject as assigned
         subjectMapper.safeUpdateSubjectFromDTO(newSubjectDto, subjectFromDb)

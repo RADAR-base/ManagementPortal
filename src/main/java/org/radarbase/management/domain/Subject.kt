@@ -136,13 +136,15 @@ class Subject(
          * @return the project a subject belongs to, if any.
          */
         get() {
-            val user = user ?: return null
-            return user.roles
-                ?.filter { r -> PARTICIPANT_TYPES.contains(r.authority?.name) }
-                ?.sortedBy { it.authority?.name }?.firstOrNull()
-                .let { obj: Role? -> obj?.project }
-
+            return activeProject ?: formerProjects.firstOrNull()
         }
+
+    /** Projects the subject was moved out of (inactive participant roles). */
+    val formerProjects: List<Project>
+        get() = user?.roles
+            ?.filter { r -> r.authority?.name == RoleAuthority.INACTIVE_PARTICIPANT.authority }
+            ?.mapNotNull { it.project }
+            ?: emptyList()
 
     fun externalLink(externalLink: String?): Subject {
         this.externalLink = externalLink
@@ -196,9 +198,5 @@ class Subject(
 
     companion object {
         private const val serialVersionUID = 1L
-        private val PARTICIPANT_TYPES = mutableSetOf(
-            RoleAuthority.PARTICIPANT.authority,
-            RoleAuthority.INACTIVE_PARTICIPANT.authority
-        )
     }
 }
