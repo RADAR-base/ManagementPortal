@@ -163,6 +163,15 @@ internal class WebhookResourceIntTest(
         hook("/subjects/validate", body(null, ongoing, "admin")).isKratosRefusal()
     }
 
+    /** A login MP cannot store would let Kratos keep an identity whose subject creation then fails. */
+    @Test
+    fun validate_rejects_login_mp_cannot_store() {
+        val ongoing = project(ProjectStatus.ONGOING)
+        for (login in listOf("slash/login", "semi;colon", "x".repeat(51))) {
+            hook("/subjects/validate", body(null, ongoing, login)).isKratosRefusal()
+        }
+    }
+
     @Test
     fun validate_rejects_non_subject_schema() {
         hook("/subjects/validate", body(null, project(ProjectStatus.ONGOING), "new-login", schema = "admin"))

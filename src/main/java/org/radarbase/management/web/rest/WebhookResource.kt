@@ -8,6 +8,7 @@ import org.radarbase.auth.kratos.SessionService
 import org.radarbase.management.config.ManagementPortalProperties
 import org.radarbase.management.config.annotations.IdentityServerDisabled
 import org.radarbase.management.repository.UserRepository
+import org.radarbase.management.security.Constants
 import org.radarbase.management.service.ProjectService
 import org.radarbase.management.service.ResourceUriService
 import org.radarbase.management.service.SubjectService
@@ -180,6 +181,8 @@ internal class WebhookResource(
         val traitsProject = identity.traits?.projects?.firstOrNull() ?: return refuse("no project")
         val projectName = traitsProject.id?.takeIf { it.isNotBlank() } ?: return refuse("no project id")
         val login = traitsProject.userId?.takeIf { it.isNotBlank() } ?: return refuse("no userId")
+        // the same constraints as User.login, so that the creation after Kratos stores the identity cannot fail on them
+        if (login.length > 50 || !LOGIN_PATTERN.matches(login)) return refuse("userId is not a valid login")
         val project = try {
             projectService.findOneByName(projectName)
         } catch (ex: NotFoundException) {
@@ -220,6 +223,7 @@ internal class WebhookResource(
         private const val KRATOS_SUBJECT_SCHEMA = "subject"
         private const val KRATOS_RESEARCHER_SCHEMA = "researcher"
         private const val EMAIL_ATTRIBUTE_KEY = "email"
+        private val LOGIN_PATTERN = Regex(Constants.ENTITY_ID_REGEX)
 
         private fun sha256(value: String): ByteArray =
                 MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
