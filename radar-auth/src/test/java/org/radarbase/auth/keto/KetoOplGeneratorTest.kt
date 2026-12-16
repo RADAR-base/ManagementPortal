@@ -4,7 +4,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.radarbase.auth.authorization.Permission
+import org.radarbase.auth.authorization.RoleAuthority
 
 internal class KetoOplGeneratorTest {
     private val opl = KetoOplGenerator.generate()
@@ -41,18 +43,19 @@ internal class KetoOplGeneratorTest {
             permit("Platform", Permission.AUDIT_READ),
         )
         assertFalse(opl.substringAfter("class Organization").contains("sys_admins"))
-        // nobody but SYS_ADMIN may read audits, so entity namespaces always deny it
-        assertEquals(
-            "this.related.project.includes(ctx.subject) && !this.related.project.includes(ctx.subject)",
-            permit("Subject", Permission.AUDIT_READ),
-        )
+        // nobody but SYS_ADMIN may read audits: entity namespaces point at the never-written `nobody`
+        listOf("User", "Organization", "Project", "Subject", "Source").forEach {
+            assertEquals("this.related.nobody.includes(ctx.subject)", permit(it, Permission.AUDIT_READ), it)
+        }
+        assertFalse(opl.contains("!"))
     }
 
     @Test
     fun participant_reaches_subject_and_source_only() {
         assertEquals(
             "this.related.self.includes(ctx.subject) ||\n" +
-                "      this.related.project.traverse((p) => p.permits.MEASUREMENT_READ(ctx))",
+                "      this.related.project.traverse((p) => p.permits.MEASUREMENT_READ(ctx)) ||\n" +
+                "      this.related.former_projects.traverse((p) => p.permits.MEASUREMENT_READ(ctx))",
             permit("Subject", Permission.MEASUREMENT_READ),
         )
         assertEquals(
@@ -83,7 +86,57 @@ internal class KetoOplGeneratorTest {
         )
     }
 
-    private fun permit(namespace: String, permission: Permission): String = opl
+    @Test
+    fun former_projects_only_grant_reads() {
+        Permission.values().forEach { p ->
+            val staffReach = permit("Project", p) != "this.related.nobody.includes(ctx.subject)"
+            assertEquals(staffReach && p.operation == Permission.Operation.READ, permit("Subject", p).contains("former_projects"), p.name)
+        }
+        assertEquals(
+            "this.related.self.includes(ctx.subject) ||\n" +
+                "      this.related.project.traverse((p) => p.permits.MEASUREMENT_CREATE(ctx))",
+            permit("Subject", Permission.MEASUREMENT_CREATE),
+        )
+    }
+
+    @Test
+    fun project_roles_reach_an_organization_only_for_organization_permissions() {
+        assertEquals(
+            "this.related.projects.traverse((p) => p.related.admins.includes(ctx.subject)) ||\n" +
+                "      this.related.projects.traverse((p) => p.related.owners.includes(ctx.subject)) ||\n" +
+                "      this.related.projects.traverse((p) => p.related.affiliates.includes(ctx.subject)) ||\n" +
+                "      this.related.projects.traverse((p) => p.related.analysts.includes(ctx.subject)) ||\n" +
+                "      this.related.admins.includes(ctx.subject)",
+            permit("Organization", Permission.ORGANIZATION_READ),
+        )
+        listOf(Permission.PROJECT_UPDATE, Permission.PROJECT_DELETE, Permission.PROJECT_READ, Permission.SUBJECT_DELETE, Permission.SOURCE_CREATE)
+            .forEach { assertEquals("this.related.admins.includes(ctx.subject)", permit("Organization", it), it.name) }
+    }
+
+    @Test
+    fun custom_matrix_drives_the_permits() {
+        val custom = KetoOplGenerator.generate(
+            mapOf(Permission.PROJECT_DELETE to setOf(RoleAuthority.PROJECT_ANALYST, RoleAuthority.SYS_ADMIN)),
+        )
+        assertEquals("this.related.analysts.includes(ctx.subject)", permit("Project", Permission.PROJECT_DELETE, custom))
+        assertEquals("this.related.sys_admins.includes(ctx.subject)", permit("Platform", Permission.PROJECT_DELETE, custom))
+        assertEquals("this.related.nobody.includes(ctx.subject)", permit("Project", Permission.PROJECT_READ, custom))
+        assertEquals("this.related.nobody.includes(ctx.subject)", permit("Platform", Permission.PROJECT_READ, custom))
+    }
+
+    @Test
+    fun granting_inactive_participant_fails() {
+        assertThrows<IllegalStateException> {
+            KetoOplGenerator.generate(mapOf(Permission.SUBJECT_READ to setOf(RoleAuthority.INACTIVE_PARTICIPANT)))
+        }
+    }
+
+    @Test
+    fun every_namespace_has_a_nobody_relation() {
+        assertEquals(6, Regex("\n    nobody: User\\[\\]\n").findAll(opl).count())
+    }
+
+    private fun permit(namespace: String, permission: Permission, text: String = opl): String = text
         .substringAfter("\nclass $namespace ")
         .substringAfter("    ${permission.name}: (ctx: Context): boolean =>\n      ")
         .substringBefore(",\n")

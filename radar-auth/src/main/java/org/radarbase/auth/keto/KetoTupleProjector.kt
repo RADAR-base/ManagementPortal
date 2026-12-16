@@ -17,10 +17,11 @@ data class ProjectFacts(
 )
 
 /**
- * A participant: every project where it holds PARTICIPANT or INACTIVE_PARTICIPANT, and the
- * project of its active PARTICIPANT role, or null when it has none.
+ * A participant: every project where it holds PARTICIPANT or INACTIVE_PARTICIPANT, the project
+ * of its active PARTICIPANT role (null when it has none), and whether MP marked it [removed]
+ * (discontinued), which ends its personal access.
  */
-data class SubjectFacts(val login: String, val projects: Set<String>, val activeProject: String?)
+data class SubjectFacts(val login: String, val projects: Set<String>, val activeProject: String?, val removed: Boolean = false)
 
 /** A source by MP source id and source name, with its subject and/or project. */
 data class SourceFacts(val sourceId: String, val sourceName: String, val subjectLogin: String?, val project: String?)
@@ -31,17 +32,22 @@ data class UserFacts(val login: String, val organizations: Set<String>, val proj
 /**
  * Projects MP facts to the Keto relation tuples owned by that entity's object(s).
  * Relations match the classes of the generated OPL ([KetoOplGenerator]).
+ *
+ * The output is the complete desired state of each object: a sync must delete every other tuple
+ * on that object, including any whose relation is not produced here (such as the never-written
+ * `nobody` relation or a permit name), because Keto honours direct tuples on any relation.
+ * Blank ids throw [IllegalArgumentException].
  */
 object KetoTupleProjector {
     fun tuples(f: PlatformFacts): Set<RelationTuple> = users(KetoObject.PLATFORM, "sys_admins", f.sysAdminLogins)
 
     fun tuples(f: OrganizationFacts): Set<RelationTuple> {
-        val o = KetoObject(Ns.ORGANIZATION, f.name)
+        val o = obj(Ns.ORGANIZATION, f.name)
         return users(o, "admins", f.adminLogins) + links(o, "projects", Ns.PROJECT, f.projectNames)
     }
 
     fun tuples(f: ProjectFacts): Set<RelationTuple> {
-        val p = KetoObject(Ns.PROJECT, f.name)
+        val p = obj(Ns.PROJECT, f.name)
         return links(p, "organization", Ns.ORGANIZATION, setOfNotNull(f.organization)) +
             users(p, "admins", f.admins) +
             users(p, "owners", f.owners) +
@@ -49,31 +55,37 @@ object KetoTupleProjector {
             users(p, "analysts", f.analysts)
     }
 
+    /** Only the active project grants writes; former projects keep read access (`former_projects`). */
     fun tuples(f: SubjectFacts): Set<RelationTuple> {
-        val s = KetoObject(Ns.SUBJECT, f.login)
-        val self = if (f.activeProject != null) users(s, "self", setOf(f.login)) else emptySet()
-        return links(s, "project", Ns.PROJECT, f.projects + setOfNotNull(f.activeProject)) + self
+        val s = obj(Ns.SUBJECT, f.login)
+        val active = setOfNotNull(f.activeProject)
+        val self = if (f.activeProject != null && !f.removed) users(s, "self", setOf(f.login)) else emptySet()
+        return links(s, "project", Ns.PROJECT, active) + links(s, "former_projects", Ns.PROJECT, f.projects - active) + self
     }
 
-    fun tuples(f: SourceFacts): Set<RelationTuple> = setOf(f.sourceId, f.sourceName).flatMapTo(HashSet()) { id ->
-        val s = KetoObject(Ns.SOURCE, id)
-        if (f.subjectLogin != null) {
-            links(s, "subject", Ns.SUBJECT, setOf(f.subjectLogin))
-        } else {
-            // spec 5.1: the project link is only for sources assigned to a project without a subject
-            links(s, "project", Ns.PROJECT, setOfNotNull(f.project))
+    fun tuples(f: SourceFacts): Set<RelationTuple> =
+        setOf(KetoObject.sourceById(valid(f.sourceId)), KetoObject.sourceByName(valid(f.sourceName))).flatMapTo(HashSet()) { s ->
+            if (f.subjectLogin != null) {
+                links(s, "subject", Ns.SUBJECT, setOf(f.subjectLogin))
+            } else {
+                // spec 5.1: the project link is only for sources assigned to a project without a subject
+                links(s, "project", Ns.PROJECT, setOfNotNull(f.project))
+            }
         }
-    }
 
     fun tuples(f: UserFacts): Set<RelationTuple> {
-        val u = KetoObject(Ns.USER, f.login)
+        val u = obj(Ns.USER, f.login)
         return links(u, "organizations", Ns.ORGANIZATION, f.organizations) +
             links(u, "projects", Ns.PROJECT, f.projects)
     }
 
+    private fun valid(id: String): String = id.also { require(it.isNotBlank()) { "Keto ids must not be blank" } }
+
+    private fun obj(namespace: String, id: String) = KetoObject(namespace, valid(id))
+
     private fun users(obj: KetoObject, relation: String, logins: Set<String>): Set<RelationTuple> =
-        logins.mapTo(HashSet()) { RelationTuple(obj, relation, subjectId = it) }
+        logins.mapTo(HashSet()) { RelationTuple(obj, relation, subjectId = valid(it)) }
 
     private fun links(obj: KetoObject, relation: String, namespace: String, ids: Set<String>): Set<RelationTuple> =
-        ids.mapTo(HashSet()) { RelationTuple(obj, relation, subjectSet = SubjectSet(namespace, it)) }
+        ids.mapTo(HashSet()) { RelationTuple(obj, relation, subjectSet = SubjectSet(namespace, valid(it))) }
 }

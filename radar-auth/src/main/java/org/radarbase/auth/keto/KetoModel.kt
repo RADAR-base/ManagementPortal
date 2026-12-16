@@ -10,11 +10,22 @@ object Ns {
     const val USER = "User"
 }
 
-/** A Keto object: [namespace] plus the MP name of the entity as [id]. */
+/**
+ * A Keto object: [namespace] plus the MP name of the entity as [id]. Sources are the exception:
+ * use [sourceById] and [sourceByName], which keep MP source ids and source names apart.
+ */
 data class KetoObject(val namespace: String, val id: String) {
     companion object {
         /** The single object holding global roles. */
         val PLATFORM = KetoObject(Ns.PLATFORM, "radar")
+
+        // A source name may equal another source's id, so the two key spaces must never meet.
+
+        /** The `Source` object for an MP source id (UUID; tokens' `sources` claim, radar-gateway). */
+        fun sourceById(sourceId: String) = KetoObject(Ns.SOURCE, "id:$sourceId")
+
+        /** The `Source` object for an MP source name (what MP's SourceResource passes). */
+        fun sourceByName(sourceName: String) = KetoObject(Ns.SOURCE, "name:$sourceName")
     }
 }
 
