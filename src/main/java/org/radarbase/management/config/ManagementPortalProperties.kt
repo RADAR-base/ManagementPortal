@@ -22,6 +22,8 @@ data class ManagementPortalProperties @ConstructorBinding constructor(
         val adminEmail: String,
         val userActivationFlowType: String = "verification",
         val userActivationMethod: String = "code",
+        /** Shared secret Kratos sends with every webhook call; required when [internal] is false. */
+        val webhookApiKey: String? = null,
     )
 
     data class AuthServer @ConstructorBinding constructor(

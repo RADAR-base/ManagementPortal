@@ -5,6 +5,7 @@ import org.radarbase.management.domain.Project
 import org.radarbase.management.repository.ProjectRepository
 import org.radarbase.management.service.dto.ProjectDTO
 import org.radarbase.management.service.dto.SourceTypeDTO
+import org.radarbase.management.domain.enumeration.ProjectStatus
 import org.radarbase.management.service.mapper.ProjectMapper
 import org.radarbase.management.service.mapper.SourceTypeMapper
 import org.radarbase.management.web.rest.errors.EntityName
@@ -39,6 +40,11 @@ class ProjectService(
      */
     fun save(projectDto: ProjectDTO): ProjectDTO {
         log.debug("Request to save Project : {}", projectDto)
+        if (projectDto.projectStatus == null) {
+            // create defaults to ONGOING; an update that omits the status keeps the stored one
+            projectDto.projectStatus = projectDto.id?.let { projectRepository.findById(it).orElse(null) }
+                ?.projectStatus ?: ProjectStatus.ONGOING
+        }
         var project: Project? = projectMapper.projectDTOToProject(projectDto)
         project = project?.let { projectRepository.save(it) }
         return projectMapper.projectToProjectDTO(project)!!

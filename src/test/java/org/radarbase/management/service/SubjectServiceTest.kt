@@ -1,5 +1,6 @@
 package org.radarbase.management.service
 
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
@@ -28,7 +29,7 @@ class SubjectServiceTest(
 
     @Test
     @Transactional
-    suspend fun testGetPrivacyPolicyUrl() {
+    fun testGetPrivacyPolicyUrl(): Unit = runBlocking {
         projectService.save(createEntityDTO().project!!)
         val c = createEntityDTO()
         val created = subjectService.createSubject(c)
@@ -66,7 +67,7 @@ class SubjectServiceTest(
             subject.status = SubjectStatus.ACTIVATED
             val projectDto = ProjectDTO()
             projectDto.id = 1L
-            projectDto.projectName = "Radar"
+            projectDto.projectName = "radar"
             projectDto.location = "SOMEWHERE"
             projectDto.description = "test"
             projectDto.attributes = Collections.singletonMap(

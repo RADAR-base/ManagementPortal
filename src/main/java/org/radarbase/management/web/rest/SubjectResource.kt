@@ -89,7 +89,7 @@ class SubjectResource(
     suspend fun createSubject(@RequestBody subjectDto: SubjectDTO): ResponseEntity<SubjectDTO> {
         log.debug("REST request to save Subject : {}", subjectDto)
         val projectName = getProjectName(subjectDto)
-        authService.checkPermission(Permission.SUBJECT_CREATE, { e: EntityDetails -> e.project(projectName) })
+        authorize(Permission.SUBJECT_CREATE, { e: EntityDetails -> e.project(projectName) })
         if (subjectDto.id != null) {
             throw BadRequestException(
                 "A new subject cannot already have an ID",
@@ -113,16 +113,97 @@ class SubjectResource(
     }
 
 
+    /**
+     * Resolves the project the request refers to from the database, by id if present, otherwise
+     * by name. The DTO is rewritten to the resolved id and name, so the permission check and the
+     * project the subject is bound to always refer to the same project.
+     */
     private fun getProjectName(subjectDto: SubjectDTO): String {
-        // not ideal, because only name is needed. however, id is checked to verify the project is in the database
-        // this does prevent calls to the database?
-        if (subjectDto.project == null || subjectDto.project!!.id == null || subjectDto.project!!.projectName == null) {
+        val projectDto = subjectDto.project
+        if (projectDto == null || (projectDto.id == null && projectDto.projectName == null)) {
             throw BadRequestException(
                 "A subject should be assigned to a project", EntityName.SUBJECT,
                 "projectrequired"
             )
         }
-        return subjectDto.project!!.projectName!!
+        val byId = projectDto.id?.let { projectRepository.findOneWithEagerRelationships(it) }
+        val byName = projectDto.projectName?.let { projectRepository.findOneWithEagerRelationshipsByName(it) }
+        if ((projectDto.id != null && byId == null) ||
+            (projectDto.projectName != null && byName == null) ||
+            (byId != null && byName != null && byId.id != byName.id)
+        ) {
+            // an unknown project must look like an inaccessible one to callers without platform-level read
+            authorize(Permission.PROJECT_READ)
+            throw BadRequestException(
+                "The project id and name do not refer to the same existing project",
+                EntityName.SUBJECT, "projectmismatch"
+            )
+        }
+        val project = byId ?: byName!!
+        projectDto.id = project.id
+        projectDto.projectName = project.projectName
+        return project.projectName!!
+    }
+
+    /**
+     * Permission check whose failure text never names a project, subject or user, so that an unknown
+     * project, an unknown subject and an inaccessible one cannot be told apart.
+     */
+    private fun authorize(permission: Permission, builder: java.util.function.Consumer<EntityDetails>? = null) {
+        try {
+            authService.checkPermission(permission, builder)
+        } catch (ex: NotAuthorizedException) {
+            throw NotAuthorizedException("Not authorized for this request")
+        }
+    }
+
+    /**
+     * Reading is allowed with permission on the active project or on any former project; writes
+     * only use the active one (see [Subject.associatedProject]).
+     */
+    private fun checkSubjectRead(subject: Subject, login: String?) {
+        val projects = listOf(subject.associatedProject) + subject.formerProjects
+        var denied: NotAuthorizedException? = null
+        for (project in projects.distinct()) {
+            try {
+                authService.checkPermission(Permission.SUBJECT_READ, { e: EntityDetails ->
+                    e.project(project?.projectName)
+                    e.subject(login)
+                })
+                return
+            } catch (ex: NotAuthorizedException) {
+                denied = denied ?: ex
+            }
+        }
+        throw denied!!
+    }
+
+    /**
+     * Loads the subject the request acts on by its id and checks SUBJECT_UPDATE on that subject's
+     * current project and login. The login in the body must match the stored one.
+     */
+    private fun loadStoredSubject(subjectDto: SubjectDTO): Subject {
+        val stored = subjectDto.id?.let { subjectRepository.findById(it).orElse(null) }
+        if (stored == null) {
+            // an unknown subject must look like an inaccessible one to callers without platform-level read
+            authorize(Permission.PROJECT_READ)
+            throw NotFoundException(
+                "Subject not found", EntityName.SUBJECT, ErrorConstants.ERR_SUBJECT_NOT_FOUND
+            )
+        }
+        val storedLogin = stored.user?.login
+        authorize(Permission.SUBJECT_UPDATE, { e: EntityDetails ->
+            e
+                .project(stored.associatedProject?.projectName)
+                .subject(storedLogin)
+        })
+        if (subjectDto.login != null && subjectDto.login != storedLogin) {
+            throw BadRequestException(
+                "The subject id and login do not refer to the same subject",
+                EntityName.SUBJECT, "subjectmismatch"
+            )
+        }
+        return stored
     }
 
     /**
@@ -142,12 +223,15 @@ class SubjectResource(
         if (subjectDto.id == null) {
             return createSubject(subjectDto)
         }
-        val projectName = getProjectName(subjectDto)
-        authService.checkPermission(Permission.SUBJECT_UPDATE, { e: EntityDetails ->
-            e
-                .project(projectName)
-                .subject(subjectDto.login)
-        })
+        // the subject acted on is the stored one: authorize on its current project, never on the body
+        val stored = loadStoredSubject(subjectDto)
+        // a changed project (or a body without one) must also be allowed on the target project
+        val targetProjectName = getProjectName(subjectDto)
+        if (targetProjectName != stored.associatedProject?.projectName) {
+            authorize(Permission.SUBJECT_UPDATE, { e: EntityDetails ->
+                e.project(targetProjectName)
+            })
+        }
         val result = subjectService.updateSubject(subjectDto)
         return ResponseEntity.ok()
             .headers(HeaderUtil.createEntityUpdateAlert(EntityName.SUBJECT, subjectDto.login))
@@ -171,12 +255,8 @@ class SubjectResource(
         if (subjectDto.id == null) {
             throw BadRequestException("No subject found", EntityName.SUBJECT, "subjectNotAvailable")
         }
-        val projectName = getProjectName(subjectDto)
-        authService.checkPermission(Permission.SUBJECT_UPDATE, { e: EntityDetails ->
-            e
-                .project(projectName)
-                .subject(subjectDto.login)
-        })
+        // only the stored subject's current project matters; the project in the body is ignored
+        loadStoredSubject(subjectDto)
 
         // In principle this is already captured by the PostUpdate event listener, adding this
         // event just makes it more clear a subject was discontinued.
@@ -286,10 +366,7 @@ class SubjectResource(
         authService.checkScope(Permission.SUBJECT_READ)
         log.debug("REST request to get revisions for Subject : {}", login)
         val subject = subjectService.findOneByLogin(login)
-        authService.checkPermission(Permission.SUBJECT_READ, { e: EntityDetails ->
-            e.project(subject.associatedProject?.projectName)
-            e.subject(login)
-        })
+        checkSubjectRead(subject, login)
         val page = pageable?.let { revisionService.getRevisionsForEntity(it, subject) }
         return ResponseEntity.ok()
             .headers(
@@ -496,11 +573,7 @@ class SubjectResource(
         // check the subject id
         val subject = subjectRepository.findOneWithEagerBySubjectLogin(login)
             ?: throw NoSuchElementException()
-        authService.checkPermission(Permission.SUBJECT_READ, { e: EntityDetails ->
-            e
-                .project(subject.associatedProject?.projectName)
-            e.subject(login)
-        })
+        checkSubjectRead(subject, login)
         return if (withInactiveSources) {
             ResponseEntity.ok(subjectService.findSubjectSourcesFromRevisions(subject))
         } else {

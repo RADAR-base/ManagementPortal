@@ -120,11 +120,16 @@
                 [translate]="'managementPortalApp.project.projectStatus'"
                 for="field_projectStatus">
             </label>
-            <select class="form-control" name="projectStatus" [(ngModel)]="projectCopy.projectStatus" id="field_projectStatus" >
+            <select class="form-control" name="projectStatus" [(ngModel)]="projectCopy.projectStatus" id="field_projectStatus" aria-describedby="projectStatusHelp">
                 <option value="PLANNING" [translate]="'managementPortalApp.ProjectStatus.PLANNING'"></option>
                 <option value="ONGOING" [translate]="'managementPortalApp.ProjectStatus.ONGOING'"></option>
+                <option value="FOLLOW_UP" [translate]="'managementPortalApp.ProjectStatus.FOLLOW_UP'"></option>
                 <option value="ENDED" [translate]="'managementPortalApp.ProjectStatus.ENDED'"></option>
+                <option value="ARCHIVED" [translate]="'managementPortalApp.ProjectStatus.ARCHIVED'"></option>
             </select>
+            <small id="projectStatusHelp" class="form-text text-muted"
+                [translate]="'managementPortalApp.project.projectStatus.fieldDescription'">
+            </small>
         </div>
         <div class="form-group">
             <label class="form-control-label"

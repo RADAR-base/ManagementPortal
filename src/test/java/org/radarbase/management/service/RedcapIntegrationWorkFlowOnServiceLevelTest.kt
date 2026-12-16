@@ -1,5 +1,6 @@
 package org.radarbase.management.service
 
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
@@ -26,7 +27,7 @@ internal class RedcapIntegrationWorkFlowOnServiceLevelTest {
     @Autowired
     private val subjectService: SubjectService? = null
     @Test
-    suspend fun testRedcapIntegrationWorkFlowOnServiceLevel() {
+    fun testRedcapIntegrationWorkFlowOnServiceLevel(): Unit = runBlocking {
         val externalProjectUrl = "MyUrl"
         val externalProjectId = "MyId"
         val projectLocation = "London"

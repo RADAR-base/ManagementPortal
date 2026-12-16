@@ -76,6 +76,7 @@ class SubjectService(
     suspend fun createSubject(
         subjectDto: SubjectDTO,
         activated: Boolean = true,
+        identity: String? = null,
     ): SubjectDTO? {
         val subject = subjectMapper.subjectDTOToSubject(subjectDto) ?: throw NullPointerException()
         // assign roles
@@ -96,8 +97,8 @@ class SubjectService(
         user.resetDate = ZonedDateTime.now()
         // default subject is activated.
         user.activated = activated
-        // default identity is externalId
-        user.identity = subject.externalId
+        // only the Kratos webhook links an identity (R87); staff-chosen externalIds never do
+        user.identity = identity
         // set if any devices are set as assigned
         subject.sources.forEach(
             Consumer { s: Source ->
@@ -117,17 +118,18 @@ class SubjectService(
     suspend fun createSubject(
         id: String,
         projectDto: ProjectDTO,
-        externalId: String,
+        identityId: String,
         attributes: Map<String, String> = HashMap()
     ): SubjectDTO? =
         createSubject(
             SubjectDTO().apply {
                 login = id
                 project = projectDto
-                this.externalId = externalId
+                this.externalId = identityId
                 this.attributes = attributes
             },
             activated = false,
+            identity = identityId,
         )
 
     private fun getSubjectGroup(
@@ -188,6 +190,17 @@ class SubjectService(
             return createSubject(newSubjectDto)
         }
         val subjectFromDb = ensureSubject(newSubjectDto)
+        // a source in the body must already be this subject's, or be unassigned and in the target project
+        newSubjectDto.sources.forEach { sourceDto ->
+            val source = sourceRepository.findOneBySourceId(sourceDto.sourceId) ?: return@forEach
+            val owner = source.subject
+            val allowed = if (owner == null) {
+                source.project?.id != null && source.project?.id == newSubjectDto.project?.id
+            } else {
+                owner.id == subjectFromDb.id
+            }
+            if (!allowed) throw NotAuthorizedException("Not authorized for this request")
+        }
         val existingSources = subjectFromDb.sources.toMutableSet()
         // set only the devices assigned to a subject as assigned
         subjectMapper.safeUpdateSubjectFromDTO(newSubjectDto, subjectFromDb)
@@ -573,6 +586,9 @@ class SubjectService(
                 ErrorConstants.ERR_SUBJECT_NOT_FOUND,
             )
     }
+
+    /** The subject whose user is linked to the given Kratos identity id, if any. */
+    fun findOneByIdentity(identity: String): Subject? = subjectRepository.findOneByUserIdentity(identity)
 
     /**
      * Find all subjects matching given filter.

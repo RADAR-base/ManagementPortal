@@ -194,6 +194,7 @@ class OAuthClientsResource(
         authService.checkPermission(
             Permission.SUBJECT_UPDATE,
             { e: EntityDetails -> e.project(projectName).subject(login) })
+        // pairing is not gated by project status (R84): participants in FOLLOW_UP and later still pair devices
         val cpi = metaTokenService.createMetaToken(subject, clientId, persistent!!)
         // generate audit event
         eventRepository.add(

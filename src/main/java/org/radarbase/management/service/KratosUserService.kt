@@ -229,7 +229,6 @@ class KratosUserService @Autowired constructor(
             user.email = userDto.email
             user.activated = userDto.isActivated
             user.langKey = userDto.langKey
-            user.identity = userDto.identity
             val managedRoles = user.roles
             val oldRoles = java.util.Set.copyOf(managedRoles)
             managedRoles.clear()

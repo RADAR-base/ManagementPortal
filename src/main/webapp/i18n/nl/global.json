@@ -139,6 +139,7 @@
     },
     "error": {
         "internalServerError": "Internal server error",
+        "unreadableBody": "Het verzoek kon niet worden gelezen. Controleer de veldwaarden, bijvoorbeeld een onbekende status.",
         "projectNotEmpty": "Kan project niet verwijderen: het heeft nog gebruikers",
         "internalParameterized": "Internal server error: {{ message }}",
         "server.not.reachable": "Server niet bereikbaar.",

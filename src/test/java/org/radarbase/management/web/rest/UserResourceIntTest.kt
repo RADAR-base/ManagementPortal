@@ -406,7 +406,7 @@ internal class UserResourceIntTest(
     @Test
     @Transactional
     @Throws(Exception::class)
-    fun updateUserExistingEmail() = runBlocking {
+    fun updateUserExistingEmail(): Unit = runBlocking {
         // Initialize the database with 2 users
         userRepository.saveAndFlush(user)
         project = ProjectResourceIntTest.createEntity()

@@ -45,5 +45,7 @@
     <include file="classpath:config/liquibase/changelog/20230908103500_expand_subject_demo_data_name_dob.xml" relativeToChangelogFile="false"/>
     <include file="classpath:config/liquibase/changelog/20231114150000_add_user_identity.xml" relativeToChangelogFile="false"/>
     <include file="classpath:config/liquibase/changelog/20260924120000_widen_source_type_description.xml" relativeToChangelogFile="false"/>
+    <include file="classpath:config/liquibase/changelog/20261216120000_project_status_lifecycle.xml" relativeToChangelogFile="false"/>
+    <include file="classpath:config/liquibase/changelog/20261216130000_user_identity_unique.xml" relativeToChangelogFile="false"/>
     <!-- jhipster-needle-liquibase-add-constraints-changelog - JHipster will add liquibase constraints changelogs here -->
 </databaseChangeLog>

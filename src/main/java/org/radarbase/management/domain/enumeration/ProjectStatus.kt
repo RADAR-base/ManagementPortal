@@ -6,5 +6,7 @@ package org.radarbase.management.domain.enumeration
 enum class ProjectStatus {
     PLANNING,
     ONGOING,
-    ENDED
+    FOLLOW_UP,
+    ENDED,
+    ARCHIVED
 }
