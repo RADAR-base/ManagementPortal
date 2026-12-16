@@ -5,7 +5,9 @@
             "null": "NOT SET",
             "PLANNING": "PLANNING",
             "ONGOING": "ONGOING",
-            "ENDED": "ENDED"
+            "FOLLOW_UP": "Follow-up",
+            "ENDED": "ENDED",
+            "ARCHIVED": "Archived"
         }
     }
 }

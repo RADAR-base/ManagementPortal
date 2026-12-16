@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.4.xsd">
+
+    <!--
+        Project lifecycle: enrolment is open only while ONGOING. Existing PLANNING and unset
+        projects were enrolling before, so they become ONGOING.
+    -->
+    <changeSet id="20261216120000-1" author="radar-base">
+        <sql>UPDATE project SET project_status='ONGOING' WHERE project_status='PLANNING' OR project_status IS NULL</sql>
+    </changeSet>
+</databaseChangeLog>

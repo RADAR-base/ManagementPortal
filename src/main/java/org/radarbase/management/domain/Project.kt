@@ -211,3 +211,6 @@ class Project : AbstractEntity(), Serializable {
         private const val serialVersionUID = 1L
     }
 }
+
+/** Enrolment is open only while ONGOING; an unset status counts as ONGOING. */
+fun Project.acceptsEnrolment(): Boolean = (projectStatus ?: ProjectStatus.ONGOING) == ProjectStatus.ONGOING

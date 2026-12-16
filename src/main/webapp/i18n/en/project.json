@@ -23,6 +23,7 @@
             "location": "Location",
             "startDate": "Start Date",
             "projectStatus": "Project Status",
+            "projectStatus.fieldDescription": "Only Ongoing projects accept new participants.",
             "endDate": "End Date",
             "projectAdmin": "Project Admin",
             "sourceType": "Source Type",

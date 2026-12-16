@@ -5,7 +5,9 @@ import { MinimalOrganization } from '../organization';
 export const enum ProjectStatus {
     'PLANNING',
     'ONGOING',
-    'ENDED'
+    'FOLLOW_UP',
+    'ENDED',
+    'ARCHIVED'
 }
 
 export interface MinimalProject {
