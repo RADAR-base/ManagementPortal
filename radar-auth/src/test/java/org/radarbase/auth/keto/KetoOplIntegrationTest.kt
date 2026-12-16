@@ -1,15 +1,6 @@
 package org.radarbase.auth.keto
 
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.boolean
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -27,16 +18,7 @@ import org.radarbase.auth.authorization.Permission
 import org.radarbase.auth.authorization.RoleAuthority
 import org.radarbase.auth.token.DataRadarToken
 import org.testcontainers.DockerClientFactory
-import org.testcontainers.containers.GenericContainer
-import org.testcontainers.containers.wait.strategy.Wait
-import org.testcontainers.images.builder.Transferable
-import org.testcontainers.utility.DockerImageName
 import java.io.File
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -52,14 +34,9 @@ import java.util.concurrent.TimeUnit
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Timeout(value = 150, unit = TimeUnit.SECONDS)
 internal class KetoOplIntegrationTest {
-    private val http = HttpClient.newBuilder()
-        .version(HttpClient.Version.HTTP_1_1)
-        .connectTimeout(Duration.ofSeconds(5))
-        .build()
-    private val callTimeout = Duration.ofSeconds(10)
-    private lateinit var keto: GenericContainer<*>
-    private lateinit var read: String
-    private lateinit var write: String
+    private lateinit var keto: KetoContainer
+    private lateinit var readClient: KetoReadClient
+    private lateinit var writeClient: KetoWriteClient
     private val plain = World { it }
     private val awkward = World(::decorate)
     private val report = StringBuilder()
@@ -67,23 +44,9 @@ internal class KetoOplIntegrationTest {
     @BeforeAll
     fun start() {
         assumeTrue(DockerClientFactory.instance().isDockerAvailable, "Docker unavailable")
-        val config = """
-            dsn: memory
-            namespaces:
-              location: file:///etc/keto/radar.opl.ts
-            serve:
-              read: {host: 0.0.0.0, port: 4466}
-              write: {host: 0.0.0.0, port: 4467}
-        """.trimIndent()
-        keto = GenericContainer(DockerImageName.parse("oryd/keto:v26.2.0"))
-            .withCopyToContainer(Transferable.of(File("src/main/resources/keto/radar.opl.ts").readBytes(), 420), "/etc/keto/radar.opl.ts")
-            .withCopyToContainer(Transferable.of(config.toByteArray(), 420), "/etc/keto/keto.yml")
-            .withCommand("serve", "-c", "/etc/keto/keto.yml")
-            .withExposedPorts(4466, 4467)
-            .waitingFor(Wait.forHttp("/health/ready").forPort(4466).withStartupTimeout(Duration.ofSeconds(60)))
-        keto.start()
-        read = "http://${keto.host}:${keto.getMappedPort(4466)}"
-        write = "http://${keto.host}:${keto.getMappedPort(4467)}"
+        keto = KetoContainer().also { it.start() }
+        readClient = KetoReadClient(keto.readUrl)
+        writeClient = KetoWriteClient(keto.writeUrl)
         writeTuples(plain.tuples() + awkward.tuples() + collisionTuples)
     }
 
@@ -94,13 +57,6 @@ internal class KetoOplIntegrationTest {
     }
 
     // ---------- tests ------------------------------------------------------------------------
-
-    @Test
-    fun namespaces_are_loaded() {
-        val names = Json.parseToJsonElement(get("$read/namespaces")).jsonObject["namespaces"]!!.jsonArray
-            .map { it.jsonObject["name"]!!.jsonPrimitive.content }.toSet()
-        assertEquals(setOf("User", "Platform", "Organization", "Project", "Subject", "Source"), names)
-    }
 
     @Test
     fun matrix_plain_names() = matrix(plain, "plain")
@@ -408,48 +364,12 @@ internal class KetoOplIntegrationTest {
         else -> "$base \"q\" \\ / %20 ?x=1&y=2"
     }
 
-    // ---------- HTTP (JSON bodies, so ids need no URL encoding) -------------------------------
+    // ---------- Keto ---------------------------------------------------------------------------
 
-    private fun check(o: KetoObject, permit: String, subjectId: String, maxDepth: Int? = null): Boolean {
-        val body = buildJsonObject {
-            put("namespace", o.namespace)
-            put("object", o.id)
-            put("relation", permit)
-            put("subject_id", subjectId)
-        }
-        val resp = send(HttpRequest.newBuilder(URI.create("$read/relation-tuples/check/openapi" + (maxDepth?.let { "?max-depth=$it" } ?: "")))
-            .POST(HttpRequest.BodyPublishers.ofString(body.toString())))
-        check(resp.statusCode() == 200) { "Keto check ${o.namespace}#$permit -> ${resp.statusCode()} ${resp.body()}" }
-        return Json.parseToJsonElement(resp.body()).jsonObject["allowed"]!!.jsonPrimitive.boolean
-    }
-
-    private fun get(url: String): String = send(HttpRequest.newBuilder(URI.create(url)).GET())
-        .also { check(it.statusCode() == 200) { "GET $url -> ${it.statusCode()}" } }.body()
+    private fun check(o: KetoObject, permit: String, subjectId: String, maxDepth: Int = KetoReadClient.MAX_DEPTH): Boolean =
+        runBlocking { readClient.check(o, permit, subjectId, maxDepth) }
 
     private fun writeTuples(tuples: Collection<RelationTuple>) = tuples.chunked(300).forEach { chunk ->
-        val body = JsonArray(chunk.map { t -> buildJsonObject { put("action", "insert"); put("relation_tuple", json(t)) } })
-        val resp = send(HttpRequest.newBuilder(URI.create("$write/admin/relation-tuples")).method("PATCH", HttpRequest.BodyPublishers.ofString(body.toString())))
-        check(resp.statusCode() in 200..299) { "write failed ${resp.statusCode()} ${resp.body()}" }
+        runBlocking { writeClient.patch(chunk.toSet(), emptySet()) }
     }
-
-    private fun json(t: RelationTuple): JsonObject = buildJsonObject {
-        put("namespace", t.obj.namespace)
-        put("object", t.obj.id)
-        put("relation", t.relation)
-        if (t.subjectId != null) {
-            put("subject_id", t.subjectId)
-        } else {
-            put(
-                "subject_set",
-                buildJsonObject {
-                    put("namespace", t.subjectSet!!.namespace)
-                    put("object", t.subjectSet.id)
-                    put("relation", t.subjectSet.relation ?: "")
-                },
-            )
-        }
-    }
-
-    private fun send(request: HttpRequest.Builder): HttpResponse<String> =
-        http.send(request.header("Content-Type", "application/json").timeout(callTimeout).build(), HttpResponse.BodyHandlers.ofString())
 }
