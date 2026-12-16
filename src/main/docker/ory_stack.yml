@@ -86,10 +86,50 @@ services:
         environment:
             - POSTGRES_USER=ory
             - POSTGRES_PASSWORD=secret
-            - POSTGRES_MULTIPLE_DATABASES=kratos,hydra
+            - POSTGRES_MULTIPLE_DATABASES=kratos,hydra,keto
         volumes:
             - pgdata:/var/lib/postgresql/data
             - ./etc/postgres/init-user-db.sh:/docker-entrypoint-initdb.d/init-user-db.sh
+
+    # Authorization (spec 5.1): MP writes tuples to the write API (4467) and, with
+    # MANAGEMENTPORTAL_AUTHORIZATION_BACKEND=shadow|keto, checks against the read API (4466).
+    # Neither API has authentication: keep both off the public network (no host ports here).
+    keto-migrate:
+        image: oryd/keto:v26.2.0
+        depends_on:
+          - postgresd-ory
+        environment:
+          - DSN=postgres://ory:secret@postgresd-ory/keto?sslmode=disable&max_conns=20&max_idle_conns=4
+        command: migrate up --yes -c /etc/config/keto/keto.yml
+        volumes:
+          - ./etc/keto:/etc/config/keto:ro
+          - ../../../radar-auth/src/main/resources/keto/radar.opl.ts:/etc/config/keto-opl/radar.opl.ts:ro
+        restart: on-failure
+
+    keto:
+        image: oryd/keto:v26.2.0
+        depends_on:
+          - keto-migrate
+        environment:
+          - DSN=postgres://ory:secret@postgresd-ory/keto?sslmode=disable&max_conns=20&max_idle_conns=4
+        command: serve -c /etc/config/keto/keto.yml
+        volumes:
+          - ./etc/keto:/etc/config/keto:ro
+          - ../../../radar-auth/src/main/resources/keto/radar.opl.ts:/etc/config/keto-opl/radar.opl.ts:ro
+        restart: on-failure
+
+    # The only public entry point in a deployment (spec 5.5): MP, Kratos public (registration blocked).
+    # Rules: one file per area in ./etc/oathkeeper, listed in oathkeeper.yml.
+    oathkeeper:
+        image: oryd/oathkeeper:v26.2.0
+        depends_on:
+          - kratos
+        command: serve -c /etc/config/oathkeeper/oathkeeper.yml
+        ports:
+          - "4455:4455" # proxy
+        volumes:
+          - ./etc/oathkeeper:/etc/config/oathkeeper:ro
+        restart: on-failure
 
     mailslurper:
         image: oryd/mailslurper:latest-smtps
