@@ -40,9 +40,9 @@ class SessionService(private val serverUrl: String) {
 
             if (response.status.isSuccess()) {
                 kratosSession = response.body<KratosSessionDTO>()
-                log.debug("session retrieved: {}", kratosSession)
+                log.debug("session retrieved for identity {}", kratosSession.identity.id)
             } else {
-                throw IdpException("couldn't get kratos session $token at $address", token = token)
+                throw IdpException("couldn't get kratos session at $address (HTTP ${response.status.value})")
             }
         }
 

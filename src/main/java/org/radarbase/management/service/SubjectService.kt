@@ -585,6 +585,9 @@ class SubjectService(
             )
     }
 
+    /** The subject whose user is linked to the given Kratos identity id, if any. */
+    fun findOneByIdentity(identity: String): Subject? = subjectRepository.findOneByUserIdentity(identity)
+
     /**
      * Find all subjects matching given filter.
      * @param criteria filter and sort for subjects.
