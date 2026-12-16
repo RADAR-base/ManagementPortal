@@ -123,11 +123,9 @@ object OAuthHelper {
      *
      * @return an initialized JwtAuthenticationFilter
      */
-    fun createAuthenticationFilter(): JwtAuthenticationFilter {
+    fun createAuthenticationFilter(user: User = createAdminUser()): JwtAuthenticationFilter {
         val userRepository = Mockito.mock(UserRepository::class.java)
-        Mockito.`when`(userRepository.findOneByLogin(ArgumentMatchers.anyString())).thenReturn(
-            createAdminUser()
-        )
+        Mockito.`when`(userRepository.findOneByLogin(ArgumentMatchers.anyString())).thenReturn(user)
         val authenticationManager = Mockito.mock(AuthenticationManager::class.java)
         Mockito.`when`(authenticationManager.authenticate(ArgumentMatchers.any())).thenAnswer { invocation ->
             invocation.getArgument<Authentication>(0)
@@ -151,7 +149,7 @@ object OAuthHelper {
         return TokenValidator(verifiers)
     }
 
-    private fun createAdminUser(): User {
+    fun createAdminUser(): User {
         val user = User()
         user.id = 1L
         user.setLogin("admin")

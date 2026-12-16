@@ -350,6 +350,7 @@ internal class ProjectResourceIntTest(
                 .contentType(TestUtil.APPLICATION_JSON_UTF8)
                 .content(json)
         ).andExpect(MockMvcResultMatchers.status().isBadRequest())
+            .andExpect(MockMvcResultMatchers.jsonPath("$.message").value("error.unreadableBody"))
     }
 
     @Test

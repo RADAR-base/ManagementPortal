@@ -1,5 +1,6 @@
 package org.radarbase.management.web.rest
 
+import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Condition
@@ -291,7 +292,7 @@ internal class GroupResourceIntTest(
 
     @Test
     @Throws(Exception::class)
-    suspend fun deleteGroupWithSubjects() {
+    fun deleteGroupWithSubjects(): Unit = runBlocking {
         // Initialize the database
         groupRepository.saveAndFlush<Group>(group)
         val projectDto = projectMapper.projectToProjectDTO(project)
@@ -370,7 +371,7 @@ internal class GroupResourceIntTest(
 
     @Test
     @Throws(Exception::class)
-    suspend fun addSubjectsToGroup() {
+    fun addSubjectsToGroup(): Unit = runBlocking {
         // Initialize the database
         groupRepository.saveAndFlush<Group>(group)
         val projectDto = projectMapper.projectToProjectDTO(project)

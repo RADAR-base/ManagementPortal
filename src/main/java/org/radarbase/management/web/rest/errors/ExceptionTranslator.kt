@@ -106,7 +106,7 @@ class ExceptionTranslator {
         logger.debug("Unreadable request body", ex)
         return ResponseEntity.badRequest().body(
             ErrorVM(
-                ErrorConstants.ERR_VALIDATION,
+                "error.unreadableBody",
                 "The request body could not be read; check the field values, for example an unknown enum value"
             )
         )

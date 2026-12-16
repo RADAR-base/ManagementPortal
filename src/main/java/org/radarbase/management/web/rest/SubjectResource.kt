@@ -132,6 +132,8 @@ class SubjectResource(
             (projectDto.projectName != null && byName == null) ||
             (byId != null && byName != null && byId.id != byName.id)
         ) {
+            // an unknown project must look like an inaccessible one to callers without platform-level read
+            authService.checkPermission(Permission.PROJECT_READ)
             throw BadRequestException(
                 "The project id and name do not refer to the same existing project",
                 EntityName.SUBJECT, "projectmismatch"
@@ -141,6 +143,34 @@ class SubjectResource(
         projectDto.id = project.id
         projectDto.projectName = project.projectName
         return project.projectName!!
+    }
+
+    /**
+     * Loads the subject the request acts on by its id and checks SUBJECT_UPDATE on that subject's
+     * current project and login. The login in the body must match the stored one.
+     */
+    private fun loadStoredSubject(subjectDto: SubjectDTO): Subject {
+        val stored = subjectDto.id?.let { subjectRepository.findById(it).orElse(null) }
+        if (stored == null) {
+            // an unknown subject must look like an inaccessible one to callers without platform-level read
+            authService.checkPermission(Permission.PROJECT_READ)
+            throw NotFoundException(
+                "Subject not found", EntityName.SUBJECT, ErrorConstants.ERR_SUBJECT_NOT_FOUND
+            )
+        }
+        val storedLogin = stored.user?.login
+        authService.checkPermission(Permission.SUBJECT_UPDATE, { e: EntityDetails ->
+            e
+                .project(stored.associatedProject?.projectName)
+                .subject(storedLogin)
+        })
+        if (subjectDto.login != null && subjectDto.login != storedLogin) {
+            throw BadRequestException(
+                "The subject id and login do not refer to the same subject",
+                EntityName.SUBJECT, "subjectmismatch"
+            )
+        }
+        return stored
     }
 
     /**
@@ -160,12 +190,15 @@ class SubjectResource(
         if (subjectDto.id == null) {
             return createSubject(subjectDto)
         }
-        val projectName = getProjectName(subjectDto)
-        authService.checkPermission(Permission.SUBJECT_UPDATE, { e: EntityDetails ->
-            e
-                .project(projectName)
-                .subject(subjectDto.login)
-        })
+        // the subject acted on is the stored one: authorize on its current project, never on the body
+        val stored = loadStoredSubject(subjectDto)
+        // a changed project (or a body without one) must also be allowed on the target project
+        val targetProjectName = getProjectName(subjectDto)
+        if (targetProjectName != stored.associatedProject?.projectName) {
+            authService.checkPermission(Permission.SUBJECT_UPDATE, { e: EntityDetails ->
+                e.project(targetProjectName)
+            })
+        }
         val result = subjectService.updateSubject(subjectDto)
         return ResponseEntity.ok()
             .headers(HeaderUtil.createEntityUpdateAlert(EntityName.SUBJECT, subjectDto.login))
@@ -189,12 +222,8 @@ class SubjectResource(
         if (subjectDto.id == null) {
             throw BadRequestException("No subject found", EntityName.SUBJECT, "subjectNotAvailable")
         }
-        val projectName = getProjectName(subjectDto)
-        authService.checkPermission(Permission.SUBJECT_UPDATE, { e: EntityDetails ->
-            e
-                .project(projectName)
-                .subject(subjectDto.login)
-        })
+        // only the stored subject's current project matters; the project in the body is ignored
+        loadStoredSubject(subjectDto)
 
         // In principle this is already captured by the PostUpdate event listener, adding this
         // event just makes it more clear a subject was discontinued.

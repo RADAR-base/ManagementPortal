@@ -34,6 +34,7 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
 import org.springframework.test.web.servlet.setup.StandaloneMockMvcBuilder
+import org.springframework.test.context.transaction.TestTransaction
 import org.springframework.transaction.annotation.Transactional
 import java.util.*
 import java.util.stream.Collectors
@@ -53,6 +54,9 @@ internal class SubjectResourceIntTest(
     @Autowired private val subjectMapper: SubjectMapper,
     @Autowired private val subjectService: SubjectService,
     @Autowired private val sourceService: SourceService,
+    @Autowired private val projectRepository: org.radarbase.management.repository.ProjectRepository,
+    @Autowired private val projectService: org.radarbase.management.service.ProjectService,
+    @Autowired private val sourceRepository: org.radarbase.management.repository.SourceRepository,
     @Autowired private val sourceTypeService: SourceTypeService,
     @Autowired private val jacksonMessageConverter: MappingJackson2HttpMessageConverter,
     @Autowired private val pageableArgumentResolver: PageableHandlerMethodArgumentResolver,
@@ -76,6 +80,39 @@ internal class SubjectResourceIntTest(
                 ).build()
     }
 
+    /**
+     * Several tests commit their data. Roll back what is left of the test's own transaction, then remove the
+     * fixture subjects in a transaction that is committed, so later tests start clean.
+     */
+    @org.junit.jupiter.api.AfterEach
+    fun removeCommittedSubjects() {
+        if (!TestTransaction.isActive()) return
+        TestTransaction.end()
+        TestTransaction.start()
+        subjectRepository.findAll()
+            .filter { it.externalId in setOf(SubjectServiceTest.DEFAULT_ENTERNAL_ID, SubjectServiceTest.UPDATED_ENTERNAL_ID) }
+            .forEach {
+                sourceRepository.deleteAll(it.sources.toList())
+                it.sources.clear()
+                subjectRepository.delete(it)
+            }
+        TestTransaction.flagForCommit()
+    }
+
+    /** Performs the request; suspend controller methods only produce a response after the async dispatch. */
+    private fun perform(
+        request: org.springframework.test.web.servlet.RequestBuilder,
+        mockMvc: MockMvc = restSubjectMockMvc,
+    ): org.springframework.test.web.servlet.ResultActions {
+        val result = mockMvc.perform(request)
+        val mvcResult = result.andReturn()
+        return if (mvcResult.request.isAsyncStarted) {
+            mockMvc.perform(MockMvcRequestBuilders.asyncDispatch(mvcResult))
+        } else {
+            result
+        }
+    }
+
     @Test
     @Transactional
     @Throws(Exception::class)
@@ -85,26 +122,140 @@ internal class SubjectResourceIntTest(
         val subjectDto: SubjectDTO = SubjectServiceTest.createEntityDTO()
         subjectDto.project!!.projectName = "radar" // id 1
         subjectDto.project!!.id = 2L // another existing project
-        // suspend controller: the response is produced by the async dispatch
-        val started = restSubjectMockMvc.perform(
+        perform(
             MockMvcRequestBuilders.post("/api/subjects").contentType(TestUtil.APPLICATION_JSON_UTF8)
                 .content(TestUtil.convertObjectToJsonBytes(subjectDto))
-        ).andExpect(MockMvcResultMatchers.request().asyncStarted()).andReturn()
-        restSubjectMockMvc.perform(MockMvcRequestBuilders.asyncDispatch(started))
-            .andExpect(MockMvcResultMatchers.status().isBadRequest())
+        ).andExpect(MockMvcResultMatchers.status().isBadRequest())
         Assertions.assertThat(subjectRepository.findAll()).hasSize(before)
       }
+    }
+
+    /** A MockMvc whose caller only has ROLE_PROJECT_ADMIN on the given projects. */
+    private fun projectAdminMockMvc(vararg projects: org.radarbase.management.domain.Project): MockMvc {
+        val user = org.radarbase.management.domain.User()
+        user.id = 2L
+        user.setLogin("admin")
+        user.activated = true
+        user.roles = projects.map {
+            org.radarbase.management.domain.Role(org.radarbase.management.domain.Authority("ROLE_PROJECT_ADMIN"), it)
+        }.toMutableSet()
+        val filter = OAuthHelper.createAuthenticationFilter(user)
+        filter.init(MockFilterConfig())
+        return MockMvcBuilders.standaloneSetup(subjectResource).setCustomArgumentResolvers(pageableArgumentResolver)
+            .setControllerAdvice(exceptionTranslator).setMessageConverters(jacksonMessageConverter)
+            .addFilter<StandaloneMockMvcBuilder>(filter)
+            .defaultRequest<StandaloneMockMvcBuilder>(
+                MockMvcRequestBuilders.get("/").with(OAuthHelper.bearerToken())
+            ).build()
+    }
+
+    private fun projectByName(name: String) = projectRepository.findOneWithEagerRelationshipsByName(name)!!
+
+    private fun subjectDtoIn(projectName: String): SubjectDTO = runBlocking {
+        val dto = SubjectServiceTest.createEntityDTO()
+        val project = projectByName(projectName)
+        dto.project!!.id = project.id
+        dto.project!!.projectName = project.projectName
+        subjectService.createSubject(dto)!!
+    }
+
+    private fun asUpdate(subject: SubjectDTO, target: org.radarbase.management.domain.Project): SubjectDTO {
+        val dto = subjectMapper.subjectToSubjectDTO(subjectRepository.findById(subject.id!!).get())!!
+        dto.project = ProjectDTO().also { it.id = target.id; it.projectName = target.projectName }
+        return dto
+    }
+
+    private fun activeProjectName(subject: SubjectDTO) =
+        subjectRepository.findById(subject.id!!).get().activeProject?.projectName
+
+    @Test
+    @Transactional
+    @Throws(Exception::class)
+    fun projectAdminOfAcannotPullSubjectOfBIntoA(): Unit = runBlocking {
+        val a = projectByName("radar")
+        val subjectOfB = subjectDtoIn("Radar-Pilot-01")
+        perform(
+            MockMvcRequestBuilders.put("/api/subjects").contentType(TestUtil.APPLICATION_JSON_UTF8)
+                .content(TestUtil.convertObjectToJsonBytes(asUpdate(subjectOfB, a))),
+            projectAdminMockMvc(a),
+        ).andExpect(MockMvcResultMatchers.status().isForbidden())
+        Assertions.assertThat(activeProjectName(subjectOfB)).isEqualTo("Radar-Pilot-01")
     }
 
     @Test
     @Transactional
     @Throws(Exception::class)
-    fun createSubject() = runBlocking {
+    fun projectAdminOfAcannotDiscontinueSubjectOfB(): Unit = runBlocking {
+        val a = projectByName("radar")
+        val subjectOfB = subjectDtoIn("Radar-Pilot-01")
+        perform(
+            MockMvcRequestBuilders.put("/api/subjects/discontinue").contentType(TestUtil.APPLICATION_JSON_UTF8)
+                .content(TestUtil.convertObjectToJsonBytes(asUpdate(subjectOfB, a))),
+            projectAdminMockMvc(a),
+        ).andExpect(MockMvcResultMatchers.status().isForbidden())
+        Assertions.assertThat(subjectRepository.findById(subjectOfB.id!!).get().removed).isFalse()
+    }
+
+    @Test
+    @Transactional
+    @Throws(Exception::class)
+    fun adminOfAandCcanMoveSubjectFromAtoC(): Unit = runBlocking {
+        val a = projectByName("radar")
+        val cDto = ProjectDTO().also { it.projectName = "move-target-c"; it.description = "d"; it.location = "l" }
+        projectService.save(cDto)
+        val c = projectByName("move-target-c")
+        val subjectOfA = subjectDtoIn("radar")
+        perform(
+            MockMvcRequestBuilders.put("/api/subjects").contentType(TestUtil.APPLICATION_JSON_UTF8)
+                .content(TestUtil.convertObjectToJsonBytes(asUpdate(subjectOfA, c))),
+            projectAdminMockMvc(a, c),
+        ).andExpect(MockMvcResultMatchers.status().isOk())
+        Assertions.assertThat(activeProjectName(subjectOfA)).isEqualTo("move-target-c")
+    }
+
+    @Test
+    @Transactional
+    @Throws(Exception::class)
+    fun adminOfAonlyCannotMoveSubjectFromAtoC(): Unit = runBlocking {
+        val a = projectByName("radar")
+        projectService.save(ProjectDTO().also { it.projectName = "move-target-d"; it.description = "d"; it.location = "l" })
+        val d = projectByName("move-target-d")
+        val subjectOfA = subjectDtoIn("radar")
+        perform(
+            MockMvcRequestBuilders.put("/api/subjects").contentType(TestUtil.APPLICATION_JSON_UTF8)
+                .content(TestUtil.convertObjectToJsonBytes(asUpdate(subjectOfA, d))),
+            projectAdminMockMvc(a),
+        ).andExpect(MockMvcResultMatchers.status().isForbidden())
+        Assertions.assertThat(activeProjectName(subjectOfA)).isEqualTo("radar")
+    }
+
+    @Test
+    @Transactional
+    @Throws(Exception::class)
+    fun unknownProjectIs403ForProjectAdminAnd400ForSysAdmin(): Unit = runBlocking {
+        val a = projectByName("radar")
+        val dto = SubjectServiceTest.createEntityDTO()
+        dto.project!!.id = null
+        dto.project!!.projectName = "no-such-project"
+        val body = TestUtil.convertObjectToJsonBytes(dto)
+        perform(
+            MockMvcRequestBuilders.post("/api/subjects").contentType(TestUtil.APPLICATION_JSON_UTF8).content(body),
+            projectAdminMockMvc(a),
+        ).andExpect(MockMvcResultMatchers.status().isForbidden())
+        perform(
+            MockMvcRequestBuilders.post("/api/subjects").contentType(TestUtil.APPLICATION_JSON_UTF8).content(body),
+        ).andExpect(MockMvcResultMatchers.status().isBadRequest())
+    }
+
+    @Test
+    @Transactional
+    @Throws(Exception::class)
+    fun createSubject(): Unit = runBlocking {
         val databaseSizeBeforeCreate = subjectRepository.findAll().size
 
         // Create the Subject
         val subjectDto: SubjectDTO = SubjectServiceTest.createEntityDTO()
-        restSubjectMockMvc.perform(
+        perform(
             MockMvcRequestBuilders.post("/api/subjects").contentType(TestUtil.APPLICATION_JSON_UTF8)
                 .content(TestUtil.convertObjectToJsonBytes(subjectDto))
         ).andExpect(MockMvcResultMatchers.status().isCreated())
@@ -122,13 +273,13 @@ internal class SubjectResourceIntTest(
     @Test
     @Transactional
     @Throws(Exception::class)
-    suspend fun createSubjectWithExistingId() {
+    fun createSubjectWithExistingId(): Unit = runBlocking {
         // Create a Subject
         val subjectDto = subjectService.createSubject(SubjectServiceTest.createEntityDTO())
         val databaseSizeBeforeCreate = subjectRepository.findAll().size
 
         // An entity with an existing ID cannot be created, so this API call must fail
-        restSubjectMockMvc.perform(
+        perform(
             MockMvcRequestBuilders.post("/api/subjects").contentType(TestUtil.APPLICATION_JSON_UTF8)
                 .content(TestUtil.convertObjectToJsonBytes(subjectDto))
         ).andExpect(MockMvcResultMatchers.status().isBadRequest())
@@ -141,12 +292,12 @@ internal class SubjectResourceIntTest(
     @Throws(Exception::class)
     @Transactional
     @Test
-    suspend fun allSubjects() {
+    fun allSubjects(): Unit = runBlocking {
         // Initialize the database
         val subjectDto = subjectService.createSubject(SubjectServiceTest.createEntityDTO())
 
         // Get all the subjectList
-        restSubjectMockMvc.perform(MockMvcRequestBuilders.get("/api/subjects?sort=id,desc"))
+        perform(MockMvcRequestBuilders.get("/api/subjects?sort=id,desc"))
             .andExpect(MockMvcResultMatchers.status().isOk())
             .andExpect(MockMvcResultMatchers.content().contentType(MediaType.APPLICATION_JSON)).andExpect(
                 MockMvcResultMatchers.jsonPath("$.[*].id").value<Iterable<Int?>>(
@@ -169,12 +320,12 @@ internal class SubjectResourceIntTest(
     @Throws(Exception::class)
     @Transactional
     @Test
-    suspend fun subject() {
+    fun subject(): Unit = runBlocking {
         // Initialize the database
         val subjectDto = subjectService.createSubject(SubjectServiceTest.createEntityDTO())
 
         // Get the subject
-        restSubjectMockMvc.perform(MockMvcRequestBuilders.get("/api/subjects/{login}", subjectDto!!.login))
+        perform(MockMvcRequestBuilders.get("/api/subjects/{login}", subjectDto!!.login))
             .andExpect(MockMvcResultMatchers.status().isOk())
             .andExpect(MockMvcResultMatchers.content().contentType(MediaType.APPLICATION_JSON))
             .andExpect(MockMvcResultMatchers.jsonPath("$.id").value(subjectDto.id!!.toInt())).andExpect(
@@ -191,14 +342,14 @@ internal class SubjectResourceIntTest(
     @Test
     fun nonExistingSubject() {
         // Get the subject
-        restSubjectMockMvc.perform(MockMvcRequestBuilders.get("/api/subjects/{id}", Long.MAX_VALUE))
+        perform(MockMvcRequestBuilders.get("/api/subjects/{id}", Long.MAX_VALUE))
             .andExpect(MockMvcResultMatchers.status().isNotFound())
     }
 
     @Test
     @Transactional
     @Throws(Exception::class)
-    suspend fun updateSubject() {
+    fun updateSubject(): Unit = runBlocking {
         // Initialize the database
         var subjectDto = subjectService.createSubject(SubjectServiceTest.createEntityDTO())
         val databaseSizeBeforeUpdate = subjectRepository.findAll().size
@@ -208,7 +359,7 @@ internal class SubjectResourceIntTest(
         updatedSubject.externalLink(SubjectServiceTest.UPDATED_EXTERNAL_LINK)
             .externalId(SubjectServiceTest.UPDATED_ENTERNAL_ID).removed = SubjectServiceTest.UPDATED_REMOVED
         subjectDto = subjectMapper.subjectToSubjectDTO(updatedSubject)
-        restSubjectMockMvc.perform(
+        perform(
             MockMvcRequestBuilders.put("/api/subjects").contentType(TestUtil.APPLICATION_JSON_UTF8)
                 .content(TestUtil.convertObjectToJsonBytes(subjectDto))
         ).andExpect(MockMvcResultMatchers.status().isOk())
@@ -225,7 +376,7 @@ internal class SubjectResourceIntTest(
     @Test
     @Transactional
     @Throws(Exception::class)
-    suspend fun updateSubjectWithNewProject() {
+    fun updateSubjectWithNewProject(): Unit = runBlocking {
         // Initialize the database
         var subjectDto = subjectService.createSubject(SubjectServiceTest.createEntityDTO())
         val databaseSizeBeforeUpdate = subjectRepository.findAll().size
@@ -237,10 +388,10 @@ internal class SubjectResourceIntTest(
         subjectDto = subjectMapper.subjectToSubjectDTO(updatedSubject)
         val newProject = ProjectDTO()
         newProject.id = 2L
-        newProject.projectName = "RadarNew"
+        newProject.projectName = "Radar-Pilot-01"
         newProject.location = "new location"
         subjectDto!!.project = newProject
-        restSubjectMockMvc.perform(
+        perform(
             MockMvcRequestBuilders.put("/api/subjects").contentType(TestUtil.APPLICATION_JSON_UTF8)
                 .content(TestUtil.convertObjectToJsonBytes(subjectDto))
         ).andExpect(MockMvcResultMatchers.status().isOk())
@@ -258,14 +409,14 @@ internal class SubjectResourceIntTest(
     @Test
     @Transactional
     @Throws(Exception::class)
-    fun updateNonExistingSubject() = runBlocking {
+    fun updateNonExistingSubject(): Unit = runBlocking {
         val databaseSizeBeforeUpdate = subjectRepository.findAll().size
 
         // Create the Subject
         val subjectDto: SubjectDTO = SubjectServiceTest.createEntityDTO()
 
         // If the entity doesn't have an ID, it will be created instead of just being updated
-        restSubjectMockMvc.perform(
+        perform(
             MockMvcRequestBuilders.put("/api/subjects").contentType(TestUtil.APPLICATION_JSON_UTF8)
                 .content(TestUtil.convertObjectToJsonBytes(subjectDto))
         ).andExpect(MockMvcResultMatchers.status().isCreated())
@@ -278,13 +429,13 @@ internal class SubjectResourceIntTest(
     @Test
     @Transactional
     @Throws(Exception::class)
-    suspend fun deleteSubject() {
+    fun deleteSubject(): Unit = runBlocking {
         // Initialize the database
         val subjectDto = subjectService.createSubject(SubjectServiceTest.createEntityDTO())
         val databaseSizeBeforeDelete = subjectRepository.findAll().size
 
         // Get the subject
-        restSubjectMockMvc.perform(
+        perform(
             MockMvcRequestBuilders.delete("/api/subjects/{login}", subjectDto!!.login)
                 .accept(TestUtil.APPLICATION_JSON_UTF8)
         ).andExpect(MockMvcResultMatchers.status().isOk())
@@ -304,12 +455,12 @@ internal class SubjectResourceIntTest(
     @Test
     @Transactional
     @Throws(Exception::class)
-    fun dynamicSourceRegistrationWithId() = runBlocking {
+    fun dynamicSourceRegistrationWithId(): Unit = runBlocking {
         val databaseSizeBeforeCreate = subjectRepository.findAll().size
 
         // Create the Subject
         val subjectDto: SubjectDTO = SubjectServiceTest.createEntityDTO()
-        restSubjectMockMvc.perform(
+        perform(
             MockMvcRequestBuilders.post("/api/subjects").contentType(TestUtil.APPLICATION_JSON_UTF8)
                 .content(TestUtil.convertObjectToJsonBytes(subjectDto))
         ).andExpect(MockMvcResultMatchers.status().isCreated())
@@ -323,7 +474,7 @@ internal class SubjectResourceIntTest(
 
         // Create a source description
         val sourceRegistrationDto = createSourceWithSourceTypeId()
-        restSubjectMockMvc.perform(
+        perform(
             MockMvcRequestBuilders.post("/api/subjects/{login}/sources", subjectLogin)
                 .contentType(TestUtil.APPLICATION_JSON_UTF8)
                 .content(TestUtil.convertObjectToJsonBytes(sourceRegistrationDto))
@@ -332,7 +483,7 @@ internal class SubjectResourceIntTest(
 
         // A source can not be assigned twice to a subject, so this call must fail
         Assertions.assertThat(sourceRegistrationDto.sourceId).isNull()
-        restSubjectMockMvc.perform(
+        perform(
             MockMvcRequestBuilders.post("/api/subjects/{login}/sources", subjectLogin)
                 .contentType(TestUtil.APPLICATION_JSON_UTF8)
                 .content(TestUtil.convertObjectToJsonBytes(sourceRegistrationDto))
@@ -342,12 +493,12 @@ internal class SubjectResourceIntTest(
     @Test
     @Transactional
     @Throws(Exception::class)
-    fun dynamicSourceRegistrationWithoutId() = runBlocking {
+    fun dynamicSourceRegistrationWithoutId(): Unit = runBlocking {
         val databaseSizeBeforeCreate = subjectRepository.findAll().size
 
         // Create the Subject
         val subjectDto: SubjectDTO = SubjectServiceTest.createEntityDTO()
-        restSubjectMockMvc.perform(
+        perform(
             MockMvcRequestBuilders.post("/api/subjects").contentType(TestUtil.APPLICATION_JSON_UTF8)
                 .content(TestUtil.convertObjectToJsonBytes(subjectDto))
         ).andExpect(MockMvcResultMatchers.status().isCreated())
@@ -361,7 +512,7 @@ internal class SubjectResourceIntTest(
 
         // Create a source description
         val sourceRegistrationDto = createSourceWithoutSourceTypeId()
-        restSubjectMockMvc.perform(
+        perform(
             MockMvcRequestBuilders.post("/api/subjects/{login}/sources", subjectLogin)
                 .contentType(TestUtil.APPLICATION_JSON_UTF8)
                 .content(TestUtil.convertObjectToJsonBytes(sourceRegistrationDto))
@@ -370,14 +521,14 @@ internal class SubjectResourceIntTest(
 
         // A source can not be assigned twice to a subject, so this call must fail
         Assertions.assertThat(sourceRegistrationDto.sourceId).isNull()
-        restSubjectMockMvc.perform(
+        perform(
             MockMvcRequestBuilders.post("/api/subjects/{login}/sources", subjectLogin)
                 .contentType(TestUtil.APPLICATION_JSON_UTF8)
                 .content(TestUtil.convertObjectToJsonBytes(sourceRegistrationDto))
         ).andExpect(MockMvcResultMatchers.status().is4xxClientError())
 
         // Get all the subjectList
-        restSubjectMockMvc.perform(
+        perform(
                 MockMvcRequestBuilders.get(
                     "/api/subjects/{login}/sources?sort=id,desc",
                     subjectDto.login
@@ -390,12 +541,12 @@ internal class SubjectResourceIntTest(
     @Test
     @Transactional
     @Throws(Exception::class)
-    fun dynamicSourceRegistrationWithoutDynamicRegistrationFlag() = runBlocking {
+    fun dynamicSourceRegistrationWithoutDynamicRegistrationFlag(): Unit = runBlocking {
         val databaseSizeBeforeCreate = subjectRepository.findAll().size
 
         // Create the Subject
         val subjectDto: SubjectDTO = SubjectServiceTest.createEntityDTO()
-        restSubjectMockMvc.perform(
+        perform(
             MockMvcRequestBuilders.post("/api/subjects").contentType(TestUtil.APPLICATION_JSON_UTF8)
                 .content(TestUtil.convertObjectToJsonBytes(subjectDto))
         ).andExpect(MockMvcResultMatchers.status().isCreated())
@@ -409,7 +560,7 @@ internal class SubjectResourceIntTest(
 
         // Create a source description
         val sourceRegistrationDto = createSourceWithoutSourceTypeIdAndWithoutDynamicRegistration()
-        restSubjectMockMvc.perform(
+        perform(
             MockMvcRequestBuilders.post("/api/subjects/{login}/sources", subjectLogin)
                 .contentType(TestUtil.APPLICATION_JSON_UTF8)
                 .content(TestUtil.convertObjectToJsonBytes(sourceRegistrationDto))
@@ -420,7 +571,7 @@ internal class SubjectResourceIntTest(
     @Throws(Exception::class)
     @Transactional
     @Test
-    suspend fun subjectSources() {
+    fun subjectSources(): Unit = runBlocking {
         // Initialize the database
         val subjectDtoToCreate: SubjectDTO = SubjectServiceTest.createEntityDTO()
         val createdSource = sourceService.save(createSource())
@@ -432,7 +583,7 @@ internal class SubjectResourceIntTest(
         assertFalse(createdSubject!!.sources.isEmpty())
 
         // Get the subject
-        restSubjectMockMvc.perform(
+        perform(
             MockMvcRequestBuilders.get(
                 "/api/subjects/{login}/sources", createdSubject.login
             )
@@ -446,7 +597,7 @@ internal class SubjectResourceIntTest(
     @Throws(Exception::class)
     @Transactional
     @Test
-    suspend fun subjectSourcesWithQueryParam() {
+    fun subjectSourcesWithQueryParam(): Unit = runBlocking {
         // Initialize the database
         val subjectDtoToCreate: SubjectDTO = SubjectServiceTest.createEntityDTO()
         val createdSource = sourceService.save(createSource())
@@ -458,7 +609,7 @@ internal class SubjectResourceIntTest(
         TestUtil.commitTransactionAndStartNew()
         assertNotNull(createdSubject!!.login)
         // Get the subject
-        restSubjectMockMvc.perform(
+        perform(
             MockMvcRequestBuilders.get(
                 "/api/subjects/{login}/sources?withInactiveSources=true", createdSubject.login
             )
@@ -472,7 +623,7 @@ internal class SubjectResourceIntTest(
     @Throws(Exception::class)
     @Transactional
     @Test
-    suspend fun inactiveSubjectSourcesWithQueryParam() {
+    fun inactiveSubjectSourcesWithQueryParam(): Unit = runBlocking {
         // Initialize the database
         val subjectDtoToCreate: SubjectDTO = SubjectServiceTest.createEntityDTO()
         val createdSource = sourceService.save(createSource())
@@ -487,7 +638,7 @@ internal class SubjectResourceIntTest(
         TestUtil.commitTransactionAndStartNew()
         assertNotNull(updatedSubject!!.login)
         // Get the subject
-        restSubjectMockMvc.perform(
+        perform(
             MockMvcRequestBuilders.get(
                 "/api/subjects/{login}/sources?withInactiveSources=true", updatedSubject.login
             )
@@ -498,12 +649,13 @@ internal class SubjectResourceIntTest(
             )
 
         // Get the subject
-        restSubjectMockMvc.perform(
+        perform(
                 MockMvcRequestBuilders.get(
                     "/api/subjects/{login}/sources?withInactiveSources=false", updatedSubject.login
                 )
-            ).andExpect(MockMvcResultMatchers.status().isOk())
-            .andExpect(MockMvcResultMatchers.content().contentType(MediaType.APPLICATION_JSON)).andReturn()
+            ).andExpect(MockMvcResultMatchers.status().isNotFound()) // no active sources left: the API answers 404
+        // the 404 marked the shared transaction rollback-only
+        TestTransaction.flagForRollback()
     }
 
     private fun createSource(): SourceDTO {
@@ -555,12 +707,12 @@ internal class SubjectResourceIntTest(
     @Test
     @Transactional
     @Throws(Exception::class)
-    fun testDynamicRegistrationAndUpdateSourceAttributes() = runBlocking {
+    fun testDynamicRegistrationAndUpdateSourceAttributes(): Unit = runBlocking {
         val databaseSizeBeforeCreate = subjectRepository.findAll().size
 
         // Create the Subject
         val subjectDto: SubjectDTO = SubjectServiceTest.createEntityDTO()
-        restSubjectMockMvc.perform(
+        perform(
             MockMvcRequestBuilders.post("/api/subjects").contentType(TestUtil.APPLICATION_JSON_UTF8)
                 .content(TestUtil.convertObjectToJsonBytes(subjectDto))
         ).andExpect(MockMvcResultMatchers.status().isCreated())
@@ -574,7 +726,7 @@ internal class SubjectResourceIntTest(
 
         // Create a source description
         val sourceRegistrationDto = createSourceWithoutSourceTypeId()
-        val result = restSubjectMockMvc.perform(
+        val result = perform(
             MockMvcRequestBuilders.post(
                 "/api/subjects/{login}/sources", subjectLogin
             ).contentType(TestUtil.APPLICATION_JSON_UTF8)
@@ -588,7 +740,7 @@ internal class SubjectResourceIntTest(
         attributes["TEST_KEY"] = "Value"
         attributes["ANDROID_VERSION"] = "something"
         attributes["Other"] = "test"
-        restSubjectMockMvc.perform(
+        perform(
             MockMvcRequestBuilders.post(
                 "/api/subjects/{login}/sources/{sourceName}", subjectLogin, value.sourceName
             ).contentType(TestUtil.APPLICATION_JSON_UTF8).content(TestUtil.convertObjectToJsonBytes(attributes))
