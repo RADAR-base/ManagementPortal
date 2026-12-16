@@ -18,6 +18,9 @@ import org.radarbase.auth.keto.Ns
 import org.radarbase.auth.keto.RelationTuple
 import org.radarbase.auth.keto.SubjectSet
 import org.radarbase.management.ManagementPortalTestApp
+import org.radarbase.management.config.ManagementPortalProperties
+import org.junit.jupiter.api.AfterEach
+import java.time.Instant
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.test.context.junit.jupiter.SpringExtension
@@ -28,10 +31,11 @@ import javax.persistence.EntityManager
 @ExtendWith(SpringExtension::class)
 @SpringBootTest(classes = [ManagementPortalTestApp::class])
 class KetoRelayIntTest(
-    @Autowired em: EntityManager,
+    @Autowired private val em: EntityManager,
     @Autowired private val queue: KetoSyncQueueRepository,
     @Autowired private val loader: KetoFactsLoader,
     @Autowired transactionManager: PlatformTransactionManager,
+    @Autowired private val properties: ManagementPortalProperties,
 ) {
     private val template = TransactionTemplate(transactionManager)
     private val data = KetoTestData(em, template)
@@ -42,7 +46,15 @@ class KetoRelayIntTest(
     private val relay = KetoRelay(queue, loader, read, write, template, skipLocked = false)
 
     @BeforeEach
-    fun drainLeftovers() = drain()
+    fun drainLeftovers() {
+        properties.authorization.keto.writeUrl = "http://keto-write.invalid"
+        drain()
+    }
+
+    @AfterEach
+    fun unsetKeto() {
+        properties.authorization.keto.writeUrl = null
+    }
 
     private fun drain(r: KetoRelay = relay) {
         runBlocking { while (r.processBatch() > 0) { /* until nothing is left */ } }
@@ -164,6 +176,63 @@ class KetoRelayIntTest(
         // and once Keto is back the same marker succeeds
         drain()
         assertNotNull(queue.findAllByEntityTypeAndEntityKey(KetoEntityType.PROJECT, p).single().processedAt)
+    }
+
+    @Test
+    fun one_failing_entity_does_not_stop_the_batch() {
+        val before = data.name("a")
+        val bad = data.name("bad")
+        val after = data.name("z")
+        data.project(before)
+        data.project(bad)
+        data.project(after)
+        val failing = object : KetoFactsLoader(em) {
+            override fun project(name: String) = if (name == bad) throw IllegalStateException("boom") else super.project(name)
+        }
+        val r = KetoRelay(queue, failing, read, write, template, skipLocked = false)
+        runBlocking { r.processBatch() }
+        fun marker(name: String) = queue.findAllByEntityTypeAndEntityKey(KetoEntityType.PROJECT, name).single()
+        assertNotNull(marker(before).processedAt)
+        assertNotNull(marker(after).processedAt)
+        assertNull(marker(bad).processedAt)
+        assertEquals(1, marker(bad).attempts)
+        assertTrue(marker(bad).lastError!!.contains("boom"))
+    }
+
+    @Test
+    fun processed_markers_older_than_seven_days_are_purged() {
+        queue.deleteAll()
+        val old = queue.save(KetoSyncQueue(KetoEntityType.PLATFORM, "radar", null).also { it.processedAt = Instant.now().minusSeconds(8 * 86_400) })
+        val recent = queue.save(KetoSyncQueue(KetoEntityType.PLATFORM, "radar", null).also { it.processedAt = Instant.now().minusSeconds(86_400) })
+        val pending = queue.save(KetoSyncQueue(KetoEntityType.PLATFORM, "radar", null))
+        assertEquals(1, relay.purgeProcessed())
+        assertEquals(setOf(recent.id, pending.id), queue.findAll().map { it.id }.toSet())
+        assertTrue(old.id !in queue.findAll().map { it.id })
+    }
+
+    @Test
+    fun owned_relations_must_be_default_pairs() {
+        assertEquals(setOf("Project" to "admins"), KetoRelay.parseOwned(setOf("Project#admins")))
+        assertEquals(KetoRelay.DEFAULT_OWNED, KetoRelay.parseOwned(emptySet()))
+        org.junit.jupiter.api.assertThrows<IllegalArgumentException> { KetoRelay.parseOwned(setOf("Project#viewers")) }
+        org.junit.jupiter.api.assertThrows<IllegalArgumentException> { KetoRelay.parseOwned(setOf("Project")) }
+    }
+
+    @Test
+    fun resync_clears_soft_deleted_sources() {
+        val p = data.name("p")
+        val s = data.name("sub")
+        data.project(p)
+        data.subject(s, p)
+        val source = data.source(data.name("src"), subject = s, project = p)
+        drain()
+        val stale = RelationTuple(KetoObject.sourceById(source.sourceId.toString()), "project", subjectSet = SubjectSet(Ns.PROJECT, p))
+        data.commit { data.findSource(source.sourceId!!).deleted = true }
+        // the marker path would clear it too; inject the stale tuple after draining to prove resync does
+        drain()
+        runBlocking { write.patch(insert = setOf(stale), delete = emptySet()) }
+        assertTrue(runBlocking { relay.resyncAll() } >= 1)
+        assertTrue(tuples(KetoObject.sourceById(source.sourceId.toString())).isEmpty())
     }
 
     companion object {

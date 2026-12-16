@@ -22,6 +22,7 @@ import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
+import javax.persistence.EntityManager
 import javax.sql.DataSource
 
 /** Wires the Keto relay, only when `managementportal.authorization.keto.write-url` is set. */
@@ -35,16 +36,17 @@ class KetoRelayConfiguration {
         loader: KetoFactsLoader,
         transactionManager: PlatformTransactionManager,
         dataSource: DataSource,
+        em: EntityManager,
     ): KetoRelay {
         val keto = properties.authorization.keto
-        val owned = keto.ownedRelations.map { it.substringBefore('#') to it.substringAfter('#') }.toSet()
-            .ifEmpty { KetoRelay.DEFAULT_OWNED }
+        val owned = KetoRelay.parseOwned(keto.ownedRelations)
         val postgres = dataSource.connection.use { it.metaData.databaseProductName.equals("PostgreSQL", ignoreCase = true) }
         return KetoRelay(
             queue, loader,
             KetoReadClient(requireNotNull(keto.readUrl) { "managementportal.authorization.keto.read-url is required with write-url" }),
             KetoWriteClient(requireNotNull(keto.writeUrl)),
             TransactionTemplate(transactionManager), owned, skipLocked = postgres,
+            advisoryLock = if (postgres) { k -> em.createNativeQuery("select cast(pg_advisory_xact_lock(:k) as text)").setParameter("k", k).singleResult } else null,
         )
     }
 }
@@ -70,6 +72,7 @@ class KetoRelayScheduler(private val relay: KetoRelay, private val loader: KetoF
     fun nightlyResync() {
         try {
             runBlocking { relay.resyncAll() }
+            relay.purgeProcessed()
         } catch (ex: Exception) {
             log.warn("keto_resync_failed error={}", ex.javaClass.simpleName)
         }
@@ -88,6 +91,7 @@ class KetoResyncResource(private val relay: ObjectProvider<KetoRelay>) {
     @Secured(RoleAuthority.SYS_ADMIN_AUTHORITY)
     fun resync(): ResponseEntity<Map<String, Int>> {
         val r = relay.ifAvailable ?: return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build()
-        return ResponseEntity.ok(mapOf("changed" to runBlocking { r.resyncAll() }))
+        val result = runBlocking { r.resync() }
+        return ResponseEntity.ok(mapOf("changed" to result.changed, "failed" to result.failed))
     }
 }

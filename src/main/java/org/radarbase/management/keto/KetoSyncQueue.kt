@@ -1,6 +1,7 @@
 package org.radarbase.management.keto
 
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Modifying
 import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.query.Param
 import java.time.Instant
@@ -56,6 +57,10 @@ interface KetoSyncQueueRepository : JpaRepository<KetoSyncQueue, Long> {
             "order by id limit :limit for update skip locked",
     )
     fun claimSkippingLocked(@Param("limit") limit: Int, @Param("skip") skip: Collection<Long>): List<KetoSyncQueue>
+
+    @Modifying
+    @Query("delete from KetoSyncQueue q where q.processedAt is not null and q.processedAt < :before")
+    fun deleteProcessedBefore(@Param("before") before: Instant): Int
 
     /** For databases without SKIP LOCKED (HSQLDB in tests): same rows, no locking. */
     @Query(

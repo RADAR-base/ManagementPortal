@@ -19,6 +19,8 @@ import org.slf4j.LoggerFactory
 import org.springframework.transaction.support.TransactionOperations
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlin.math.min
 
 /**
@@ -39,63 +41,102 @@ class KetoRelay(
     private val tx: TransactionOperations,
     private val owned: Set<Pair<String, String>> = DEFAULT_OWNED,
     private val skipLocked: Boolean = true,
+    /** Postgres `pg_advisory_xact_lock` on the given key; null falls back to in-JVM locks (HSQLDB). */
+    private val advisoryLock: ((Long) -> Unit)? = null,
 ) {
     /** Earliest next attempt of failing markers, per marker id. Lost on restart, which only retries sooner. */
     private val retryAt = ConcurrentHashMap<Long, Instant>()
 
-    /** Processes up to [limit] unprocessed markers in one transaction and returns how many succeeded. */
-    suspend fun processBatch(limit: Int = 100): Int = withContext(Dispatchers.IO) {
-        // the row locks must live as long as the transaction, so the Keto calls run inside it
-        tx.execute { runBlocking { claimAndProcess(limit) } } ?: 0
-    }
+    private class Claim(val id: Long, val type: KetoEntityType, val key: String, val previous: String?)
 
-    private suspend fun claimAndProcess(limit: Int): Int {
+    /**
+     * Claims up to [limit] unprocessed markers in a short transaction, then processes each marker in its
+     * own transaction, serialized per entity. No queue row lock is held across Keto calls, so a failing
+     * marker costs only itself an attempt. Two instances may claim the same marker; the per-entity lock
+     * and the processed check make the second one a no-op. Returns how many markers succeeded.
+     */
+    suspend fun processBatch(limit: Int = 100): Int = withContext(Dispatchers.IO) {
         val now = Instant.now()
         retryAt.values.removeIf { it <= now }
         val skip = retryAt.keys.ifEmpty { setOf(-1L) }
-        val batch = if (skipLocked) queue.claimSkippingLocked(limit, skip) else queue.claim(limit, skip)
+        val batch = tx.execute {
+            (if (skipLocked) queue.claimSkippingLocked(limit, skip) else queue.claim(limit, skip))
+                .map { Claim(it.id!!, it.entityType, it.entityKey, it.previousKey) }
+        }.orEmpty()
         var done = 0
-        for (marker in batch) {
+        for (m in batch) {
             try {
-                reconcile(derive(marker.entityType, marker.entityKey, marker.previousKey) + dependents(marker))
-                marker.processedAt = Instant.now()
-                marker.lastError = null
-                retryAt.remove(marker.id)
+                serialized(m.type, m.key) {
+                    val marker = queue.findById(m.id).orElse(null)
+                    if (marker != null && marker.processedAt == null) {
+                        runBlocking { reconcile(derive(m.type, m.key, m.previous) + dependents(m)) }
+                        marker.processedAt = Instant.now()
+                        marker.lastError = null
+                    }
+                }
+                retryAt.remove(m.id)
                 done++
             } catch (ex: Exception) {
                 if (ex is kotlinx.coroutines.CancellationException) throw ex
-                marker.attempts++
-                marker.lastError = "${ex.javaClass.simpleName}: ${ex.message}".take(MAX_ERROR)
-                retryAt[marker.id!!] = Instant.now().plusSeconds(min(1L shl min(marker.attempts, 30), MAX_BACKOFF_SECONDS))
-                log.warn("keto_sync_failed marker={} type={} key={} attempts={} error={}", marker.id, marker.entityType, marker.entityKey, marker.attempts, ex.javaClass.simpleName)
+                recordFailure(m, ex)
             }
         }
-        return done
+        done
+    }
+
+    private fun recordFailure(m: Claim, ex: Exception) {
+        val attempts = tx.execute {
+            queue.findById(m.id).orElse(null)?.also {
+                it.attempts++
+                it.lastError = "${ex.javaClass.simpleName}: ${ex.message}".take(MAX_ERROR)
+            }?.attempts
+        } ?: 1
+        retryAt[m.id] = Instant.now().plusSeconds(min(1L shl min(attempts, 30), MAX_BACKOFF_SECONDS))
+        log.warn("keto_sync_failed marker={} type={} key={} attempts={} error={}", m.id, m.type, m.key, attempts, ex.javaClass.simpleName)
+    }
+
+    /** Runs [block] in its own transaction while holding the lock of this one entity, here and in other instances. */
+    private fun <T> serialized(type: KetoEntityType, key: String, block: () -> T): T {
+        val name = "$type:$key"
+        if (advisoryLock != null) return tx.execute { advisoryLock.invoke(name.hashCode().toLong()); block() }!!
+        // shortcut: striped in-JVM locks only serialize one JVM, which is all HSQLDB (tests) can have
+        return JVM_LOCKS[Math.floorMod(name.hashCode(), JVM_LOCKS.size)].withLock { tx.execute { block() }!! }
     }
 
     /** Re-reconciles every entity in MP, fixing drift; returns the number of tuples written or deleted. */
-    suspend fun resyncAll(): Int = withContext(Dispatchers.IO) {
-        val all = buildList {
-            add(PLATFORM to KetoSyncMarkers.PLATFORM_KEY)
-            loader.organizationNames().forEach { add(ORGANIZATION to it) }
-            loader.projectNames().forEach { add(PROJECT to it) }
-            loader.userLogins().forEach { add(USER to it) }
-            loader.subjectLogins().forEach { add(SUBJECT to it) }
-            loader.sourceIds().forEach { add(SOURCE to it) }
+    suspend fun resyncAll(): Int = resync().changed
+
+    class ResyncResult(val changed: Int, val failed: Int)
+
+    suspend fun resync(): ResyncResult = withContext(Dispatchers.IO) {
+        val all = buildList<Triple<KetoEntityType, String, String?>> {
+            add(Triple(PLATFORM, KetoSyncMarkers.PLATFORM_KEY, null))
+            loader.organizationNames().forEach { add(Triple(ORGANIZATION, it, null)) }
+            loader.projectNames().forEach { add(Triple(PROJECT, it, null)) }
+            loader.userLogins().forEach { add(Triple(USER, it, null)) }
+            loader.subjectLogins().forEach { add(Triple(SUBJECT, it, null)) }
+            loader.sourceIds().forEach { add(Triple(SOURCE, it, null)) }
+            loader.deletedSources().forEach { (id, name) -> add(Triple(SOURCE, id, name)) }
         }
         var changed = 0
-        for ((type, key) in all) {
+        var failed = 0
+        for ((type, key, previous) in all) {
             try {
-                changed += tx.execute { runBlocking { reconcile(derive(type, key, null)) } } ?: 0
+                changed += serialized(type, key) { runBlocking { reconcile(derive(type, key, previous)) } }
             } catch (ex: Exception) {
                 if (ex is kotlinx.coroutines.CancellationException) throw ex
+                failed++
                 log.warn("keto_resync_failed type={} key={} error={}", type, key, ex.javaClass.simpleName)
             }
         }
         loader.sourceIdsWithUuidShapedNames().forEach { log.warn("keto_source_name_uuid_shaped source={}", it) }
         log.info("keto_resync drifted={}", changed)
-        changed
+        ResyncResult(changed, failed)
     }
+
+    /** Deletes processed markers older than [days]; failed or pending ones are never touched. */
+    fun purgeProcessed(days: Long = 7): Int =
+        tx.execute { queue.deleteProcessedBefore(Instant.now().minusSeconds(days * 86_400)) } ?: 0
 
     /** The desired tuples for each Keto object this entity owns; an entity that is gone owns none. */
     private fun derive(type: KetoEntityType, key: String, previous: String?): Map<KetoObject, Set<RelationTuple>> {
@@ -126,11 +167,11 @@ class KetoRelay(
     }
 
     /** Entities whose tuples point at a renamed organization or project: re-derive them against the new name. */
-    private fun dependents(marker: KetoSyncQueue): Map<KetoObject, Set<RelationTuple>> {
-        val previous = marker.previousKey
-        if (previous == null || previous == marker.entityKey) return emptyMap()
-        val key = marker.entityKey
-        val refs: List<Pair<KetoEntityType, String>> = when (marker.entityType) {
+    private fun dependents(marker: Claim): Map<KetoObject, Set<RelationTuple>> {
+        val previous = marker.previous
+        if (previous == null || previous == marker.key) return emptyMap()
+        val key = marker.key
+        val refs: List<Pair<KetoEntityType, String>> = when (marker.type) {
             ORGANIZATION -> loader.projectsOfOrganization(key).map { PROJECT to it } +
                 loader.loginsWithRoleInOrganization(key).map { USER to it }
             PROJECT -> loader.loginsWithRoleInProject(key).flatMap { listOf(USER to it, SUBJECT to it) } +
@@ -169,6 +210,18 @@ class KetoRelay(
             Ns.SOURCE to "subject", Ns.SOURCE to "project",
             Ns.USER to "organizations", Ns.USER to "projects",
         )
+
+        private val JVM_LOCKS = Array(64) { ReentrantLock() }
+
+        /** `Namespace#relation` entries must be pairs MP writes; anything else would let MP delete another writer's tuples. */
+        fun parseOwned(entries: Set<String>): Set<Pair<String, String>> {
+            if (entries.isEmpty()) return DEFAULT_OWNED
+            return entries.mapTo(HashSet()) {
+                val pair = it.substringBefore('#') to it.substringAfter('#', "")
+                require(pair in DEFAULT_OWNED) { "managementportal.authorization.keto.owned-relations: unknown pair '$it'" }
+                pair
+            }
+        }
 
         private val log = LoggerFactory.getLogger(KetoRelay::class.java)
         private const val MAX_ERROR = 4000

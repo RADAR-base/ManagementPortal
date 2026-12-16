@@ -82,6 +82,11 @@ class KetoFactsLoader(private val em: EntityManager) {
     fun userLogins() = strings("select u.login from User u")
     fun sourceIds() = uuids("select s.sourceId from Source s where s.deleted = false")
 
+    /** Soft-deleted sources as (id, name): their Keto tuples must be cleared by resync too. */
+    fun deletedSources(): List<Pair<String, String?>> =
+        em.createQuery("select s.sourceId, s.sourceName from Source s where s.deleted = true", Array<Any?>::class.java)
+            .resultList.map { it[0].toString() to it[1] as String? }
+
     fun projectsOfOrganization(name: String) = strings("select p.projectName from Project p where p.organization.name = :n", "n" to name)
     fun loginsWithRoleInOrganization(name: String) =
         strings("select distinct u.login from User u join u.roles r where r.organization.name = :n", "n" to name)

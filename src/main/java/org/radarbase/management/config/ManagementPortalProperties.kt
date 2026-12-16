@@ -92,7 +92,7 @@ data class ManagementPortalProperties @ConstructorBinding constructor(
      */
     data class Keto @ConstructorBinding constructor(
         val readUrl: String? = null,
-        val writeUrl: String? = null,
+        var writeUrl: String? = null,
         val ownedRelations: Set<String> = emptySet(),
     )
 }

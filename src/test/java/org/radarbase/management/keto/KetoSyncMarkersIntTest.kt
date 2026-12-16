@@ -8,6 +8,10 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.extension.ExtendWith
 import org.radarbase.auth.authorization.RoleAuthority
 import org.radarbase.management.ManagementPortalTestApp
+import org.radarbase.management.config.ManagementPortalProperties
+import org.radarbase.management.domain.Project
+import org.hibernate.Session
+import org.junit.jupiter.api.AfterEach
 import org.radarbase.management.keto.KetoEntityType.ORGANIZATION
 import org.radarbase.management.keto.KetoEntityType.PLATFORM
 import org.radarbase.management.keto.KetoEntityType.PROJECT
@@ -27,12 +31,21 @@ class KetoSyncMarkersIntTest(
     @Autowired private val em: EntityManager,
     @Autowired private val queue: KetoSyncQueueRepository,
     @Autowired transactionManager: PlatformTransactionManager,
+    @Autowired private val properties: ManagementPortalProperties,
 ) {
     private val template = TransactionTemplate(transactionManager)
     private val data = KetoTestData(em, template)
 
     @BeforeEach
-    fun clearMarkers() = queue.deleteAll()
+    fun clearMarkers() {
+        properties.authorization.keto.writeUrl = "http://keto-write.invalid"
+        queue.deleteAll()
+    }
+
+    @AfterEach
+    fun unsetKeto() {
+        properties.authorization.keto.writeUrl = null
+    }
 
     private fun markers(type: KetoEntityType, key: String) = queue.findAllByEntityTypeAndEntityKey(type, key)
 
@@ -192,5 +205,72 @@ class KetoSyncMarkersIntTest(
         assertTrue(markers(ORGANIZATION, org).isEmpty())
         assertTrue(markers(PROJECT, project).isEmpty())
         assertTrue(markers(USER, login).isEmpty())
+    }
+
+    private fun changeRole(login: String, change: (org.radarbase.management.domain.Role) -> Unit) =
+        data.findUser(login).roles.single().let(change)
+
+    @Test
+    fun role_update_marks_old_and_new_targets_and_holders() {
+        val p1 = data.name("p1")
+        val p2 = data.name("p2")
+        val login = data.name("holder")
+        data.project(p1)
+        data.project(p2)
+        data.grant(login, RoleAuthority.PROJECT_ADMIN, project = p1)
+        queue.deleteAll()
+        data.commit { changeRole(login) { it.project = data.findProject(p2) } }
+        assertOne(PROJECT, p1)
+        assertOne(PROJECT, p2)
+        assertOne(USER, login)
+        assertOne(SUBJECT, login)
+        assertTrue(markers(PLATFORM, "radar").isEmpty())
+        queue.deleteAll()
+        data.commit { changeRole(login) { it.authority = em.find(org.radarbase.management.domain.Authority::class.java, RoleAuthority.SYS_ADMIN.authority) } }
+        assertOne(PLATFORM, "radar")
+        queue.deleteAll()
+        data.commit { changeRole(login) { it.authority = em.find(org.radarbase.management.domain.Authority::class.java, RoleAuthority.PROJECT_ADMIN.authority) } }
+        assertOne(PLATFORM, "radar")
+    }
+
+    @Test
+    fun rolled_back_role_update_leaves_no_markers() {
+        val p1 = data.name("p1")
+        val p2 = data.name("p2")
+        val login = data.name("holder")
+        data.project(p1)
+        data.project(p2)
+        data.grant(login, RoleAuthority.PROJECT_ADMIN, project = p1)
+        queue.deleteAll()
+        assertThrows<IllegalStateException> {
+            template.execute {
+                changeRole(login) { it.project = data.findProject(p2) }
+                em.flush()
+                assertEquals(1, markers(PROJECT, p2).size)
+                throw IllegalStateException("rollback")
+            }
+        }
+        assertTrue(queue.findAll().isEmpty())
+    }
+
+    @Test
+    fun detached_rename_without_old_state_is_still_marked() {
+        val o1 = data.name("o1")
+        val o2 = data.name("o2")
+        data.org(o1)
+        val detached = data.commit { data.findOrg(o1).also { em.detach(it) } }
+        detached.name = o2
+        queue.deleteAll()
+        data.commit { em.unwrap(Session::class.java).update(detached) }
+        assertOne(ORGANIZATION, o2, previous = o1)
+        assertEquals(0, markers(ORGANIZATION, o1).size)
+    }
+
+    @Test
+    fun no_markers_when_keto_write_url_is_unset() {
+        properties.authorization.keto.writeUrl = null
+        data.org(data.name("quiet"))
+        data.grant(data.name("quiet-u"), RoleAuthority.SYS_ADMIN)
+        assertTrue(queue.findAll().isEmpty())
     }
 }

@@ -21,6 +21,10 @@ import org.hibernate.event.spi.PreCollectionUpdateEvent
 import org.hibernate.event.spi.PreCollectionUpdateEventListener
 import org.hibernate.persister.entity.EntityPersister
 import org.radarbase.auth.authorization.RoleAuthority
+import org.hibernate.event.spi.PreUpdateEvent
+import org.hibernate.event.spi.PreUpdateEventListener
+import org.radarbase.management.config.ManagementPortalProperties
+import org.radarbase.management.domain.Authority
 import org.radarbase.management.domain.Organization
 import org.radarbase.management.domain.Project
 import org.radarbase.management.domain.Role
@@ -47,7 +51,11 @@ import javax.persistence.EntityManagerFactory
  * elements) before the Post* events run.
  */
 @Component
-class KetoSyncMarkers(private val entityManagerFactory: EntityManagerFactory) :
+class KetoSyncMarkers(
+    private val entityManagerFactory: EntityManagerFactory,
+    private val properties: ManagementPortalProperties,
+) :
+    PreUpdateEventListener,
     PostInsertEventListener,
     PostUpdateEventListener,
     PostDeleteEventListener,
@@ -59,6 +67,7 @@ class KetoSyncMarkers(private val entityManagerFactory: EntityManagerFactory) :
     fun register() {
         val registry = entityManagerFactory.unwrap(SessionFactoryImplementor::class.java)
             .serviceRegistry.getService(EventListenerRegistry::class.java)
+        registry.appendListeners(EventType.PRE_UPDATE, this)
         registry.appendListeners(EventType.POST_INSERT, this)
         registry.appendListeners(EventType.POST_UPDATE, this)
         registry.appendListeners(EventType.POST_DELETE, this)
@@ -69,9 +78,38 @@ class KetoSyncMarkers(private val entityManagerFactory: EntityManagerFactory) :
 
     override fun requiresPostCommitHanding(persister: EntityPersister) = false
 
+    /**
+     * A detached `session.update` has no old state, so a rename cannot be seen after the UPDATE ran:
+     * read the persisted name (and organization) on the same connection before it does.
+     */
+    override fun onPreUpdate(event: PreUpdateEvent): Boolean {
+        if (event.oldState != null) return false
+        val session = event.session
+        val id = event.id
+        when (val entity = event.entity) {
+            is Organization -> entity.name?.let {
+                mark(session, KetoEntityType.ORGANIZATION, it, renamedFrom(it, persisted(session, "select name from radar_organization where id = ?", id)))
+            }
+            is Project -> entity.projectName?.let {
+                mark(session, KetoEntityType.PROJECT, it, renamedFrom(it, persisted(session, "select project_name from project where id = ?", id)))
+                val oldOrg = persisted(session, "select o.name from radar_organization o join project p on p.organization_id = o.id where p.id = ?", id)
+                setOfNotNull(entity.organization?.name, oldOrg).forEach { org -> mark(session, KetoEntityType.ORGANIZATION, org) }
+            }
+        }
+        return false
+    }
+
+    private fun persisted(session: EventSource, sql: String, id: Any?): String? =
+        session.doReturningWork { c ->
+            c.prepareStatement(sql).use { st ->
+                st.setObject(1, id)
+                st.executeQuery().use { rs -> if (rs.next()) rs.getString(1) else null }
+            }
+        }
+
     override fun onPostInsert(event: PostInsertEvent) = entityChanged(event.session, event.entity, event.persister, null)
 
-    override fun onPostUpdate(event: PostUpdateEvent) = entityChanged(event.session, event.entity, event.persister, event.oldState)
+    override fun onPostUpdate(event: PostUpdateEvent) = entityChanged(event.session, event.entity, event.persister, event.oldState, update = true)
 
     override fun onPostDelete(event: PostDeleteEvent) = entityChanged(event.session, event.entity, event.persister, null)
 
@@ -81,9 +119,12 @@ class KetoSyncMarkers(private val entityManagerFactory: EntityManagerFactory) :
 
     override fun onPreRemoveCollection(event: PreCollectionRemoveEvent) = rolesChanged(event)
 
-    private fun entityChanged(session: EventSource, entity: Any, persister: EntityPersister, oldState: Array<Any?>?) {
+    private fun entityChanged(session: EventSource, entity: Any, persister: EntityPersister, oldState: Array<Any?>?, update: Boolean = false) {
         fun old(property: String): Any? = oldState?.get(persister.propertyNames.indexOf(property))
+        // an update without old state was already marked in onPreUpdate
+        if (update && oldState == null && (entity is Organization || entity is Project)) return
         when (entity) {
+            is Role -> roleChanged(session, entity, old("project") as Project?, old("organization") as Organization?, old("authority") as Authority?)
             is Organization -> entity.name?.let { mark(session, KetoEntityType.ORGANIZATION, it, renamedFrom(it, old("name") as String?)) }
             is Project -> {
                 val name = entity.projectName ?: return
@@ -99,6 +140,25 @@ class KetoSyncMarkers(private val entityManagerFactory: EntityManagerFactory) :
                 // the name object must be cleared on rename and on (soft) delete, so keep the old name
                 mark(session, KetoEntityType.SOURCE, id, (old("sourceName") as String?) ?: entity.sourceName)
             }
+        }
+    }
+
+    /** A role row changed in place: everything that held it or now holds it changes its Keto tuples. */
+    private fun roleChanged(session: EventSource, role: Role, oldProject: Project?, oldOrg: Organization?, oldAuthority: Authority?) {
+        setOfNotNull(role.project?.projectName, oldProject?.projectName).forEach { mark(session, KetoEntityType.PROJECT, it) }
+        setOfNotNull(role.organization?.name, oldOrg?.name).forEach { mark(session, KetoEntityType.ORGANIZATION, it) }
+        if (role.authority?.name == RoleAuthority.SYS_ADMIN_AUTHORITY || oldAuthority?.name == RoleAuthority.SYS_ADMIN_AUTHORITY) {
+            mark(session, KetoEntityType.PLATFORM, PLATFORM_KEY)
+        }
+        val holders = session.doReturningWork { c ->
+            c.prepareStatement("select u.login from radar_user u join role_users ru on ru.users_id = u.id where ru.roles_id = ?").use { st ->
+                st.setObject(1, role.id)
+                st.executeQuery().use { rs -> generateSequence { if (rs.next()) rs.getString(1) else null }.toList() }
+            }
+        }
+        holders.forEach {
+            mark(session, KetoEntityType.USER, it)
+            mark(session, KetoEntityType.SUBJECT, it)
         }
     }
 
@@ -126,6 +186,8 @@ class KetoSyncMarkers(private val entityManagerFactory: EntityManagerFactory) :
     private fun renamedFrom(current: String, old: String?) = old?.takeIf { it != current }
 
     private fun mark(session: EventSource, type: KetoEntityType, key: String, previous: String? = null) {
+        // R109: with Keto unconfigured nothing consumes markers; enabling it later relies on a resync
+        if (properties.authorization.keto.writeUrl.isNullOrBlank()) return
         if (!firstInTransaction(type, key, previous)) return
         session.doWork { connection ->
             connection.prepareStatement(
