@@ -88,15 +88,25 @@ internal class KetoClientTest {
         }
     }
 
+    /** Own container: a bulk write that times out (heavy load) can wipe an in-memory Keto, see [KetoContainer]. */
     @Test
-    fun delete_of_5k_tuples_succeeds_in_chunks() = runBlocking {
-        val tuples = KetoTupleProjector.tuples(
-            ProjectFacts("bulk5k", null, (1..5000).map { "b$it" }.toSet(), emptySet(), emptySet(), emptySet()),
-        )
-        write.patch(tuples, emptySet())
-        assertEquals(tuples.size, read.list(KetoObject("Project", "bulk5k")).size)
-        write.patch(emptySet(), tuples)
-        assertEquals(0, read.list(KetoObject("Project", "bulk5k")).size)
+    fun delete_of_5k_tuples_succeeds_in_chunks() {
+        val own = KetoContainer().also { it.start() }
+        try {
+            val r = KetoReadClient(own.readUrl)
+            val w = KetoWriteClient(own.writeUrl)
+            val tuples = KetoTupleProjector.tuples(
+                ProjectFacts("bulk5k", null, (1..5000).map { "b$it" }.toSet(), emptySet(), emptySet(), emptySet()),
+            )
+            runBlocking {
+                w.patch(tuples, emptySet())
+                assertEquals(tuples.size, r.list(KetoObject("Project", "bulk5k")).size)
+                w.patch(emptySet(), tuples)
+                assertEquals(0, r.list(KetoObject("Project", "bulk5k")).size)
+            }
+        } finally {
+            own.stop()
+        }
     }
 
     /** A request's max-depth can only lower the server limit (default 5), so the fixture must raise it. */

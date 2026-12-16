@@ -145,16 +145,18 @@ internal class KetoClientRealServiceTest {
     }
 
     @Test
-    fun patch_is_idempotent_for_existing_and_missing_tuples() = runBlocking {
-        val t = project("idem", setOf("i1"))
-        write.patch(t, emptySet())
-        write.patch(t, emptySet()) // insert again
-        assertEquals(2, read.list(KetoObject(Ns.PROJECT, "idem")).size)
-        write.patch(emptySet(), t)
-        write.patch(emptySet(), t) // delete again
-        assertEquals(0, read.list(KetoObject(Ns.PROJECT, "idem")).size)
-        // Finding F4: Keto applies inserts before deletes, so overlap would silently delete; refuse it.
-        assertThrows<IllegalArgumentException> { runBlocking { write.patch(t, t) } }
+    fun patch_is_idempotent_for_existing_and_missing_tuples() {
+        runBlocking {
+            val t = project("idem", setOf("i1"))
+            write.patch(t, emptySet())
+            write.patch(t, emptySet()) // insert again
+            assertEquals(2, read.list(KetoObject(Ns.PROJECT, "idem")).size)
+            write.patch(emptySet(), t)
+            write.patch(emptySet(), t) // delete again
+            assertEquals(0, read.list(KetoObject(Ns.PROJECT, "idem")).size)
+            // Finding F4: Keto applies inserts before deletes, so overlap would silently delete; refuse it.
+            assertThrows<IllegalArgumentException> { runBlocking { write.patch(t, t) } }
+        }
     }
 
     @Test
@@ -197,46 +199,61 @@ internal class KetoClientRealServiceTest {
             .count { it.contains("TIME_WAIT") && Regex("[.:]$port\\s").containsMatchIn(it) }
     }.getOrDefault(-1)
 
+    /**
+     * Keto paused, then stopped: every call fails as [KetoException] within its timeout, and the
+     * same client recovers after unpause. The paused write runs only after the recovery check: its
+     * request reaches Keto at unpause with the client already gone, and with `dsn: memory` that
+     * cancelled write transaction can drop Keto's in-memory database (every later call is HTTP 500).
+     */
     @Test
-    fun paused_keto_times_out_as_keto_exception_then_recovers() = runBlocking {
-        val victim = KetoContainer().also { it.start() }
-        try {
-            val r = KetoReadClient(victim.readUrl)
-            val w = KetoWriteClient(victim.writeUrl)
-            w.patch(project("pz", setOf("a")), emptySet())
-            assertTrue(r.check(KetoObject(Ns.PROJECT, "pz"), "PROJECT_READ", "a")) // pooled connection exists
-            victim.dockerClient.pauseContainerCmd(victim.containerId).exec()
+    fun paused_keto_times_out_as_keto_exception_then_recovers() {
+        runBlocking {
+            val victim = KetoContainer().also { it.start() }
             try {
-                for ((name, call) in listOf<Pair<String, suspend () -> Unit>>(
+                val r = KetoReadClient(victim.readUrl)
+                val w = KetoWriteClient(victim.writeUrl)
+                w.patch(project("pz", setOf("a")), emptySet())
+                assertTrue(r.check(KetoObject(Ns.PROJECT, "pz"), "PROJECT_READ", "a")) // pooled connection exists
+                whilePaused(victim) {
+                    failFast(
+                        "paused",
+                        "check" to { r.check(KetoObject(Ns.PROJECT, "pz"), "PROJECT_READ", "a") },
+                        "list" to { r.list(KetoObject(Ns.PROJECT, "pz")) },
+                        "check-new-client" to { KetoReadClient(victim.readUrl).check(KetoObject(Ns.PROJECT, "pz"), "PROJECT_READ", "a") },
+                    )
+                }
+                assertTrue(r.check(KetoObject(Ns.PROJECT, "pz"), "PROJECT_READ", "a"), "client recovers after unpause")
+                whilePaused(victim) { failFast("paused", "patch" to { w.patch(project("pz2", setOf("b")), emptySet()) }) }
+                victim.dockerClient.stopContainerCmd(victim.containerId).exec()
+                failFast(
+                    "stopped",
                     "check" to { r.check(KetoObject(Ns.PROJECT, "pz"), "PROJECT_READ", "a") },
                     "list" to { r.list(KetoObject(Ns.PROJECT, "pz")) },
-                    "patch" to { w.patch(project("pz2", setOf("b")), emptySet()) },
-                    "check-new-client" to { KetoReadClient(victim.readUrl).check(KetoObject(Ns.PROJECT, "pz"), "PROJECT_READ", "a") },
-                )) {
-                    val t0 = System.nanoTime()
-                    val ex = assertThrows<KetoException> { runBlocking { call() } }
-                    val ms = (System.nanoTime() - t0) / 1_000_000
-                    log("paused $name -> ${ex.message} (cause ${ex.cause?.javaClass?.simpleName}) in $ms ms")
-                    assertTrue(ms < (if (name == "patch") 12_000 else 3_000), "$name took $ms ms") // writes get 10 s
-                }
+                    "patch" to { w.patch(project("pz3", setOf("c")), emptySet()) },
+                )
             } finally {
-                victim.dockerClient.unpauseContainerCmd(victim.containerId).exec()
+                victim.stop()
             }
-            assertTrue(r.check(KetoObject(Ns.PROJECT, "pz"), "PROJECT_READ", "a"), "client recovers after unpause")
-            victim.dockerClient.stopContainerCmd(victim.containerId).exec()
-            for ((name, call) in listOf<Pair<String, suspend () -> Unit>>(
-                "check" to { r.check(KetoObject(Ns.PROJECT, "pz"), "PROJECT_READ", "a") },
-                "list" to { r.list(KetoObject(Ns.PROJECT, "pz")) },
-                "patch" to { w.patch(project("pz3", setOf("c")), emptySet()) },
-            )) {
-                val t0 = System.nanoTime()
-                val ex = assertThrows<KetoException> { runBlocking { call() } }
-                val ms = (System.nanoTime() - t0) / 1_000_000
-                log("stopped $name -> ${ex.message} (cause ${ex.cause?.javaClass?.simpleName}) in $ms ms")
-                assertTrue(ms < (if (name == "patch") 12_000 else 3_000), "$name took $ms ms") // writes get 10 s
-            }
+        }
+    }
+
+    private inline fun whilePaused(container: KetoContainer, block: () -> Unit) {
+        container.dockerClient.pauseContainerCmd(container.containerId).exec()
+        try {
+            block()
         } finally {
-            victim.stop()
+            container.dockerClient.unpauseContainerCmd(container.containerId).exec()
+        }
+    }
+
+    /** Each call throws [KetoException] within its timeout (reads 2 s, writes 10 s, plus slack). */
+    private fun failFast(state: String, vararg calls: Pair<String, suspend () -> Unit>) {
+        for ((name, call) in calls) {
+            val t0 = System.nanoTime()
+            val ex = assertThrows<KetoException> { runBlocking { call() } }
+            val ms = (System.nanoTime() - t0) / 1_000_000
+            log("$state $name -> ${ex.message} (cause ${ex.cause?.javaClass?.simpleName}) in $ms ms")
+            assertTrue(ms < (if (name == "patch") 12_000 else 3_000), "$name took $ms ms")
         }
     }
 }
