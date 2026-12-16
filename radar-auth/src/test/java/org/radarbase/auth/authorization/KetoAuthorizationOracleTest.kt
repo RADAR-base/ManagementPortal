@@ -205,6 +205,22 @@ internal class KetoAuthorizationOracleTest {
     }
 
     @Test
+    fun a_named_user_does_not_hide_the_other_named_entities() {
+        // R102 (Task 4 review I-1). Parity cases aff1 / oa1: the user check alone used to decide
+        // when the scope names no object, so the subject / project named next to it went unchecked.
+        // admA holds projA only; partMoved is active in projB (projA is former: reads only)
+        assertFalse(allowed(staff("admA"), Permission.SUBJECT_UPDATE, EntityDetails(subject = "partMoved", user = "admA"), Permission.Entity.ORGANIZATION))
+        assertFalse(allowed(staff("admA"), Permission.SUBJECT_UPDATE, EntityDetails(subject = "partMoved"), Permission.Entity.ORGANIZATION))
+        assertTrue(allowed(staff("admA"), Permission.SUBJECT_UPDATE, EntityDetails(subject = "partA", user = "admA"), Permission.Entity.ORGANIZATION), "own subject")
+        // orgAdmA administers orgA; projB is in orgB
+        assertFalse(allowed(staff("orgAdmA"), Permission.PROJECT_DELETE, EntityDetails(organization = "orgB", project = "projB", user = "orgAdmA"), Permission.Entity.SOURCE))
+        assertTrue(allowed(staff("orgAdmA"), Permission.PROJECT_DELETE, EntityDetails(organization = "orgA", project = "projA", user = "orgAdmA"), Permission.Entity.SOURCE), "own project")
+        // nothing else named: the user check alone decides (R28)
+        assertTrue(allowed(staff("admA"), Permission.USER_UPDATE, EntityDetails(user = "admA2"), Permission.Entity.SOURCE))
+        assertFalse(allowed(staff("admA"), Permission.USER_UPDATE, EntityDetails(user = "admB"), Permission.Entity.SOURCE))
+    }
+
+    @Test
     fun ancestry_check_error_denies() = withStubKeto({ body -> if ("subject_set" in body) null else "Platform" !in body }) { oracle, _ ->
         assertFalse(runBlocking { oracle.hasPermission(staff("admA"), Permission.SUBJECT_READ, EntityDetails(project = "projA", subject = "partA")) })
     }

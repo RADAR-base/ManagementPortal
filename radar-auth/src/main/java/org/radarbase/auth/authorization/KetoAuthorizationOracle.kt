@@ -88,8 +88,11 @@ class KetoAuthorizationOracle(
             if (keto.check(KetoObject.PLATFORM, permission.name, caller)) return true
             val minimum = entity.minimumEntityOrNull() ?: return false
             // 4. the minimum entity's object and the scope's object (if the entity reaches it), plus
-            //    the named ancestry (R51); every check must allow
-            val objects = listOf(minimum, entityScope).distinct()
+            //    the named ancestry (R51); every check must allow. A named user must not hide the
+            //    other named entities (R102): the most specific one is checked too, so R28's
+            //    user-only check applies only when the user is all that is named.
+            val named = entity.copy(user = null).minimumEntityOrNull()
+            val objects = listOfNotNull(minimum, named, entityScope).distinct()
                 .mapNotNull { KetoObjects.forScope(entity, it, relations) }
                 .distinct()
             if (objects.isEmpty()) return false
