@@ -59,6 +59,14 @@ test {
     useJUnitPlatform()
 }
 
+tasks.register('generateKetoOpl', JavaExec) {
+    description = 'Renders the Keto OPL model from the radar-auth permission matrix'
+    group = 'build'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'org.radarbase.auth.keto.KetoOplGenerator'
+    args file('src/main/resources/keto/radar.opl.ts').absolutePath
+}
+
 tasks.register('ghPagesJavadoc', Copy) {
     from file("$buildDir/dokka/javadoc")
     into file("$rootDir/public/radar-auth-javadoc")
