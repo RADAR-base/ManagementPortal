@@ -7,7 +7,7 @@
   upstream:
     url: http://managementportal:8080
   match:
-    url: '<https?>://<[^/]+>/managementportal/api/<(?:[^/.w][^/]*|\.[^/.][^/]*|\.\.[^/]+|w|w[^/e][^/]*|we|we[^/b][^/]*|web|web[^/h][^/]*|webh|webh[^/o][^/]*|webho|webho[^/o][^/]*|webhoo|webhoo[^/k][^/]*|webhook[^/]+)(?:/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+))*/?>'
+    url: '<https?>://<[^/;]+>/managementportal/api/<(?:[^/;.w][^/;]*|\.[^/;.][^/;]*|\.\.[^/;]+|w|w[^/;e][^/;]*|we|we[^/;b][^/;]*|web|web[^/;h][^/;]*|webh|webh[^/;o][^/;]*|webho|webho[^/;o][^/;]*|webhoo|webhoo[^/;k][^/;]*|webhook[^/;]+)(?:/(?:[^/;.][^/;]*|\.[^/;.][^/;]*|\.\.[^/;]+))*/?>'
     methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD]
   authenticators: [{handler: noop}]
   authorizer: {handler: allow}
@@ -17,7 +17,7 @@
   upstream:
     url: http://managementportal:8080
   match:
-    url: '<https?>://<[^/]+>/managementportal<(?:/?|/(?:[^/.a][^/]*|\.[^/.][^/]*|\.\.[^/]+|a|a[^/p][^/]*|ap|ap[^/i][^/]*|api[^/]+)(?:/(?:[^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+))*/?)>'
+    url: '<https?>://<[^/;]+>/managementportal<(?:/?|/(?:[^/;.a][^/;]*|\.[^/;.][^/;]*|\.\.[^/;]+|a|a[^/;p][^/;]*|ap|ap[^/;i][^/;]*|api[^/;]+)(?:/(?:[^/;.][^/;]*|\.[^/;.][^/;]*|\.\.[^/;]+))*/?)>'
     methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD]
   authenticators: [{handler: noop}]
   authorizer: {handler: allow}

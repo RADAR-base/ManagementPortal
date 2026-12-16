@@ -2,6 +2,8 @@
 // Everything goes through the Oathkeeper gateway like a real client. Prints one `PASS|FAIL name` line per check.
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import http from 'node:http'
 
 const E = process.env
 const GW = `http://127.0.0.1:${E.E_PORT_GATEWAY}`, MP = `${GW}/managementportal`
@@ -13,6 +15,13 @@ const rnd = () => randomBytes(4).toString('hex')
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const OAUTH_REDIRECT = 'http://127.0.0.1:9/cb'
 
+const mpLogs = () => execFileSync('docker', ['logs', E.E2E_MP_CONTAINER], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 28 })
+const countIn = (text, needle) => text.split('\n').filter((l) => l.includes(needle)).length
+/** Raw request line, so ../;/%2e forms reach the gateway unnormalised (fetch would resolve them client-side). */
+const raw = (path, method = 'GET') => new Promise((resolve) => {
+  const r = http.request({ host: '127.0.0.1', port: E.E_PORT_GATEWAY, path, method, headers: { host: `127.0.0.1:${E.E_PORT_GATEWAY}` }, timeout: 15000 }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)) })
+  r.on('error', () => resolve(0)); r.on('timeout', () => { r.destroy(); resolve(0) }); r.end()
+})
 let failed = 0
 const check = (name, ok, extra = '') => { if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ' :: ' + extra}`) }
 
@@ -78,8 +87,8 @@ async function seed() {
   const org = `E2EOrg${rnd()}`
   must(await api(A, '/organizations', { method: 'POST', body: { name: org, description: 'e2e', location: 'x' } }), 'org', 201)
   // p1 has a space and an apostrophe, the characters the MP name regex allows besides letters
-  const names = { p1: `Keto O'Neil ${rnd()}`, p2: `Keto Two ${rnd()}`, ended: `Keto Ended ${rnd()}` }
-  const status = { p1: 'ONGOING', p2: 'ONGOING', ended: 'ENDED' }
+  const names = { p1: `Keto O'Neil ${rnd()}`, p2: `Keto Two ${rnd()}`, ended: `Keto Ended ${rnd()}`, p3: `Keto@Odd ${rnd()}` }
+  const status = { p1: 'ONGOING', p2: 'ONGOING', ended: 'ENDED', p3: 'ONGOING' }
   const ids = {}
   for (const k of Object.keys(names)) {
     ids[k] = must(await api(A, '/projects', { method: 'POST', body: { projectName: names[k], description: 'e2e', location: 'x', organizationName: org, projectStatus: status[k],
@@ -89,12 +98,12 @@ async function seed() {
   for (const [k, proj] of [['r1', 'p1'], ['r2', 'p2']]) {
     const login = `e2e_${k}_${rnd()}`, email = `${login}@e2e.example.org`, password = PW()
     must(await api(A, '/users', { method: 'POST', body: { login, email, firstName: k, lastName: 'e2e', langKey: 'en', activated: true,
-      roles: [{ projectId: ids[proj], authorityName: 'ROLE_PROJECT_ADMIN' }] } }), 'user ' + k, 201)
+      roles: [{ projectId: ids[proj], authorityName: 'ROLE_PROJECT_ADMIN' }, ...(k === 'r1' ? [{ projectId: ids.p3, authorityName: 'ROLE_PROJECT_ADMIN' }] : [])] } }), 'user ' + k, 201)
     await setPassword(email, password)
     users[k] = { login, email, password }
   }
   const subs = {}
-  for (const p of ['p1', 'p2']) {
+  for (const p of ['p1', 'p2', 'p3']) {
     const login = `e2e_s_${p}_${rnd()}`
     must(await api(A, '/subjects', { method: 'POST', body: { login, project: { projectName: names[p] }, status: 'ACTIVATED' } }), 'subject ' + p, 201)
     subs[p] = login
@@ -139,28 +148,41 @@ async function run(backend) {
     t('2 token sub equals MP subject login', pt.claims.sub === login && sub.status === 200 && sub.json?.login === login, `sub=${pt.claims.sub} login=${login} mp=${sub.status}`)
   }
 
-  // 3. ENDED project: refused and no Kratos identity left behind
+  // 3. ENDED project: refused by MP's webhook (exact status, MP's own refusal line) and no Kratos identity left behind
   const email2 = `e2e-${rnd()}@e2e.example.org`
+  const refusedBefore = countIn(mpLogs(), `project ${n.ended} is not accepting enrolment`)
   const j2 = await j(`${SEP}/api/internal/study/${encodeURIComponent(n.ended)}/join`, { method: 'POST', headers: { 'x-internal-api-key': E.E2E_INTERNAL_API_KEY },
     body: { email: email2, password: PW(), traits: { name: 'e2e' } } })
   const left = (await j(`${KA}/identities?credentials_identifier=${encodeURIComponent(email2)}`)).json
-  t('3 ENDED project join refused', j2.status >= 400 && j2.status < 500, String(j2.status) + j2.text.slice(0, 150))
+  t('3 ENDED project join refused with HTTP 400', j2.status === 400, String(j2.status) + j2.text.slice(0, 150))
+  t('3 refusal logged by MP for this project', countIn(mpLogs(), `project ${n.ended} is not accepting enrolment`) > refusedBefore, 'no MP refusal line')
   t('3 no Kratos identity created', Array.isArray(left) && left.length === 0, JSON.stringify(left).slice(0, 150))
 
   // 4. gateway
-  const gw = async (path, method = 'GET') => (await fetch(GW + path, { method, redirect: 'manual' })).status
+  const gw = raw
   for (const [name, path, m, ok] of [
     ['registration browser', '/kratos/self-service/registration/browser', 'GET', [403, 404]],
     ['registration submit', '/kratos/self-service/registration?flow=x', 'POST', [403, 404]],
     ['registration api', '/kratos/self-service/registration/api', 'GET', [403, 404]],
+    ['registration via ..', '/kratos/self-service/login/../registration/api', 'GET', [403, 404]],
+    ['registration via %2e%2e', '/kratos/self-service/login/%2e%2e/registration/api', 'GET', [403, 404]],
+    ['registration %72', '/kratos/self-service/%72egistration/api', 'GET', [403, 404]],
     ['webhook', '/managementportal/api/webhook/kratos/subjects', 'POST', [404]],
     ['webhook validate', '/managementportal/api/webhook/kratos/subjects/validate', 'POST', [404]],
+    ['webhook via ..', '/managementportal/api/x/../webhook/kratos/subjects', 'POST', [404]],
+    ['webhook via %2e%2e', '/managementportal/api/x/%2e%2e/webhook/kratos/subjects', 'POST', [404]],
+    ['webhook %77', '/managementportal/api/%77ebhook/kratos/subjects', 'POST', [404]],
+    ['webhook ;x', '/managementportal/api/webhook;x/k', 'POST', [404]],
+    ['webhook ;x/subjects', '/managementportal/api/webhook;x/kratos/subjects', 'POST', [404]],
+    ['webhook ..;/', '/managementportal/api/x/..;/webhook/kratos/subjects', 'POST', [404]],
+    ['webhook ;/webhook', '/managementportal/api/;x/webhook/kratos/subjects', 'POST', [404]],
     ['kratos admin', '/kratos/admin/identities', 'GET', [404]],
     ['kratos admin via ..', '/kratos/self-service/login/../../admin/identities', 'GET', [404]],
+    ['kratos admin ;', '/kratos/admin;x/identities', 'GET', [404]],
   ]) { const s = await gw(path, m); t(`4 gateway ${name} blocked`, ok.includes(s), String(s)) }
   const pub = await gw('/kratos/self-service/login/api')
   t('4 gateway still serves Kratos login flow (200)', pub === 200, String(pub))
-  const mpUp = (await fetch(`${MP}/api/projects`)).status
+  const mpUp = await gw('/managementportal/api/projects')
   t('4 gateway reaches MP api (401 without token)', mpUp === 401, String(mpUp))
 
   // 6. UserScopeChecker with a project admin of p1
@@ -179,6 +201,35 @@ async function run(backend) {
   const ns = await j(`${KETO}/namespaces`)
   const have = new Set((ns.json?.namespaces ?? []).map((x) => x.name))
   t('7 Keto has the OPL namespaces', ['Platform', 'Organization', 'Project', 'Subject', 'User', 'Source'].every((x) => have.has(x)), ns.text.slice(0, 150))
+
+  // 7b. a project name with @ (allowed by the MP name regex), for a project admin, through the gateway and Keto
+  const odd = await api(r1.token, `/projects/${encodeURIComponent(n.p3)}/subjects`)
+  t('7 project with @ in its name: researcher lists its subjects (200)', odd.status === 200 && JSON.stringify(odd.json).includes(S.subs.p3), odd.status + odd.text.slice(0, 120))
+  const oddRaw = await j(`${MP}/api/projects/${n.p3.replace(' ', '%20')}/subjects`, { headers: { authorization: `Bearer ${r1.token}` } })
+  t('7 same with a raw @ in the path (200)', oddRaw.status === 200, String(oddRaw.status))
+
+  // 8. the backend really decides: remove the tuple that makes r1 admin of p1 straight in Keto (write API).
+  //    token ignores Keto (200), shadow still answers from the token but logs exactly this divergence, keto denies (403).
+  const WK = `http://127.0.0.1:${E.E_PORT_KETO_WRITE}`
+  const tuple = { namespace: 'Project', object: n.p1, relation: 'admins', subject_id: S.users.r1.login }
+  const q = new URLSearchParams(tuple)
+  const read = () => api(r1.token, `/subjects/${S.subs.p1}`)
+  const mismatch = () => countIn(mpLogs(), 'authz_shadow_mismatch')
+  t('8 baseline read of own subject (200)', (await read()).status === 200)
+  const m0 = mismatch()
+  t('8 delete the Keto tuple', (await j(`${WK}/admin/relation-tuples?${q}`, { method: 'DELETE' })).status === 204)
+  const denied = await read(); await sleep(2500)
+  const m1 = mismatch()
+  t(`8 with the tuple gone the answer is ${backend === 'keto' ? 403 : 200}`, denied.status === (backend === 'keto' ? 403 : 200), String(denied.status))
+  if (backend === 'shadow') t('8 shadow ran: the divergence produced authz_shadow_mismatch', m1 > m0, `before=${m0} after=${m1}`)
+  else t('8 no authz_shadow_mismatch outside shadow mode', m1 === 0, String(m1))
+  t('8 restore the Keto tuple', (await j(`${WK}/admin/relation-tuples`, { method: 'PUT', body: tuple })).status === 201)
+  t('8 after restore the read is 200 again', (await read()).status === 200)
+  await sleep(2500)
+  if (backend === 'shadow') {
+    const logs = mpLogs()
+    t('5 shadow: no mismatch other than the deliberate one, no authz_shadow_error', mismatch() === m1 && countIn(logs, 'authz_shadow_error') === 0, `mismatch=${mismatch()} (probe ${m1}) error=${countIn(logs, 'authz_shadow_error')}`)
+  }
 
   if (failed) process.exitCode = 1
 }
