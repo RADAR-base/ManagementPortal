@@ -359,6 +359,7 @@ class SubjectService(
             // create a source and register metadata
             // we allow only one source of a source-type per subject
             if (sources.isNullOrEmpty()) {
+                SourceService.requireNameNotUuid(sourceRegistrationDto.sourceName, null)
                 var source =
                     Source(sourceType).project(project).sourceType(sourceType).subject(subject)
                 source.assigned = true
@@ -434,6 +435,7 @@ class SubjectService(
         }
 
         if (sourceRegistrationDto.sourceName != null) {
+            SourceService.requireNameNotUuid(sourceRegistrationDto.sourceName, source.sourceId)
             source.sourceName = sourceRegistrationDto.sourceName
         }
         source.attributes += sourceRegistrationDto.attributes

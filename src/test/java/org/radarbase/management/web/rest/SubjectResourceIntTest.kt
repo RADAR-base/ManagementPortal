@@ -316,6 +316,37 @@ internal class SubjectResourceIntTest(
 
     @Test
     @Transactional
+    fun denialsOnSubjectOfOtherProjectNameNeitherProjectNorLogin(): Unit = runBlocking {
+        val a = projectByName("radar")
+        val subjectOfB = subjectDtoIn("Radar-Pilot-01")
+        val login = subjectOfB.login!!
+        val mvc = projectAdminMockMvc(a)
+        listOf(
+            MockMvcRequestBuilders.get("/api/subjects/{login}", login),
+            MockMvcRequestBuilders.get("/api/subjects/{login}/revisions", login),
+            MockMvcRequestBuilders.delete("/api/subjects/{login}", login),
+            MockMvcRequestBuilders.post("/api/subjects/{login}/sources/{n}", login, "any")
+                .contentType(TestUtil.APPLICATION_JSON_UTF8).content("{}"),
+        ).forEach { req ->
+            val body = perform(req, mvc).andExpect(MockMvcResultMatchers.status().isForbidden())
+                .andReturn().response.contentAsString
+            assertThat(body).doesNotContain(login).doesNotContain("Radar-Pilot-01")
+        }
+    }
+
+    @Test
+    @Transactional
+    fun subjectSourceAssignWithUuidNameIsRefused(): Unit = runBlocking {
+        val subject = subjectDtoIn("radar")
+        val dto = createSourceWithSourceTypeId().sourceName(java.util.UUID.randomUUID().toString())
+        perform(
+            MockMvcRequestBuilders.post("/api/subjects/{login}/sources", subject.login)
+                .contentType(TestUtil.APPLICATION_JSON_UTF8).content(TestUtil.convertObjectToJsonBytes(dto))
+        ).andExpect(MockMvcResultMatchers.status().isBadRequest())
+    }
+
+    @Test
+    @Transactional
     @Throws(Exception::class)
     fun unknownProjectIs403ForProjectAdminAnd400ForSysAdmin(): Unit = runBlocking {
         val a = projectByName("radar")

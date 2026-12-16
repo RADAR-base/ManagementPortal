@@ -11,7 +11,9 @@ import org.radarbase.management.service.dto.MinimalSourceDetailsDTO
 import org.radarbase.management.service.dto.SourceDTO
 import org.radarbase.management.service.mapper.SourceMapper
 import org.radarbase.management.service.mapper.SourceTypeMapper
+import org.radarbase.management.web.rest.errors.BadRequestException
 import org.radarbase.management.web.rest.errors.EntityName
+import org.radarbase.management.web.rest.errors.ErrorConstants
 import org.radarbase.management.web.rest.errors.InvalidRequestException
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
@@ -42,6 +44,10 @@ class SourceService(
      */
     fun save(sourceDto: SourceDTO): SourceDTO {
         log.debug("Request to save Source : {}", sourceDto)
+        requireNameNotUuid(
+            sourceDto.sourceName,
+            sourceDto.id?.let { sourceRepository.findById(it).orElse(null)?.sourceId },
+        )
         var source = sourceMapper.sourceDTOToSource(sourceDto)
         source = sourceRepository.save(source)
         return sourceMapper.sourceToSourceDTO(source)
@@ -255,5 +261,25 @@ class SourceService(
 
     companion object {
         private val log = LoggerFactory.getLogger(SourceService::class.java)
+
+        /**
+         * A source name that parses as a UUID could collide with another source's sourceId, so it
+         * is only allowed when it is the source's own sourceId.
+         */
+        fun requireNameNotUuid(name: String?, ownSourceId: UUID?) {
+            if (name == null) return
+            val parsed = try {
+                UUID.fromString(name)
+            } catch (ex: IllegalArgumentException) {
+                return
+            }
+            // fromString accepts short forms; only a canonical match to the own id is allowed
+            if (ownSourceId == null || parsed != ownSourceId || !name.equals(ownSourceId.toString(), ignoreCase = true)) {
+                throw BadRequestException(
+                    "A source name cannot be a UUID unless it is the source's own source ID",
+                    EntityName.SOURCE, ErrorConstants.ERR_VALIDATION,
+                )
+            }
+        }
     }
 }

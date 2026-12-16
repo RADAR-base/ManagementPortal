@@ -163,7 +163,6 @@ class SubjectResource(
      */
     private fun checkSubjectRead(subject: Subject, login: String?) {
         val projects = listOf(subject.associatedProject) + subject.formerProjects
-        var denied: NotAuthorizedException? = null
         for (project in projects.distinct()) {
             try {
                 authService.checkPermission(Permission.SUBJECT_READ, { e: EntityDetails ->
@@ -172,10 +171,10 @@ class SubjectResource(
                 })
                 return
             } catch (ex: NotAuthorizedException) {
-                denied = denied ?: ex
+                // try the next project
             }
         }
-        throw denied!!
+        throw NotAuthorizedException("Not authorized for this request")
     }
 
     /**
@@ -337,7 +336,7 @@ class SubjectResource(
         val subject = subjectService.findOneByLogin(login)
         val project: Project? = subject.activeProject
             ?.let { p -> p.id?.let { projectRepository.findOneWithEagerRelationships(it) } }
-        authService.checkPermission(Permission.SUBJECT_READ, { e: EntityDetails ->
+        authorize(Permission.SUBJECT_READ, { e: EntityDetails ->
             if (project != null) {
                 e.project(project.projectName)
             }
@@ -421,7 +420,7 @@ class SubjectResource(
         log.debug("REST request to delete Subject : {}", login)
         authService.checkScope(Permission.SUBJECT_DELETE)
         val subject = subjectService.findOneByLogin(login)
-        authService.checkPermission(Permission.SUBJECT_DELETE, { e: EntityDetails ->
+        authorize(Permission.SUBJECT_DELETE, { e: EntityDetails ->
             e.project(subject.associatedProject?.projectName)
             e.subject(login)
         })
@@ -625,7 +624,7 @@ class SubjectResource(
                 EntityName.SUBJECT, ErrorConstants.ERR_SUBJECT_NOT_FOUND,
                 Collections.singletonMap("subjectLogin", login)
             )
-        authService.checkPermission(Permission.SUBJECT_UPDATE, { e: EntityDetails ->
+        authorize(Permission.SUBJECT_UPDATE, { e: EntityDetails ->
             e
                 .project(subject.associatedProject?.projectName)
             e.subject(login)

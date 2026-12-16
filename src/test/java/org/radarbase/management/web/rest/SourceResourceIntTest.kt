@@ -265,6 +265,46 @@ internal class SourceResourceIntTest(
 
     @Test
     @Transactional
+    fun createSourceWithUuidName_isRejected(): Unit {
+        val dto = sourceMapper.sourceToSourceDTO(source)
+        dto.sourceName = java.util.UUID.randomUUID().toString()
+        restDeviceMockMvc.perform(
+            MockMvcRequestBuilders.post("/api/sources")
+                .contentType(TestUtil.APPLICATION_JSON_UTF8)
+                .content(TestUtil.convertObjectToJsonBytes(dto))
+        ).andExpect(MockMvcResultMatchers.status().isBadRequest())
+    }
+
+    @Test
+    @Transactional
+    fun updateSourceName_uuidOnlyIfOwnSourceId(): Unit {
+        sourceRepository.saveAndFlush(source)
+        val own = sourceMapper.sourceToSourceDTO(sourceRepository.findById(source.id!!).get())
+        fun put(name: String) = restDeviceMockMvc.perform(
+            MockMvcRequestBuilders.put("/api/sources")
+                .contentType(TestUtil.APPLICATION_JSON_UTF8)
+                .content(TestUtil.convertObjectToJsonBytes(own.also { it.sourceName = name }))
+        )
+        put(java.util.UUID.randomUUID().toString()).andExpect(MockMvcResultMatchers.status().isBadRequest())
+        put(own.sourceId.toString().uppercase()).andExpect(MockMvcResultMatchers.status().isOk())
+    }
+
+    @Test
+    @Transactional
+    fun requireNameNotUuid_rules(): Unit {
+        val id = java.util.UUID.randomUUID()
+        org.radarbase.management.service.SourceService.requireNameNotUuid(null, null)
+        org.radarbase.management.service.SourceService.requireNameNotUuid("watch-1", id)
+        org.radarbase.management.service.SourceService.requireNameNotUuid(id.toString(), id)
+        org.radarbase.management.service.SourceService.requireNameNotUuid(id.toString().uppercase(), id)
+        listOf(id.toString() to null, java.util.UUID.randomUUID().toString() to id, "1-1-1-1-1" to id).forEach { (n, own) ->
+            Assertions.assertThatThrownBy { org.radarbase.management.service.SourceService.requireNameNotUuid(n, own) }
+                .isInstanceOf(org.radarbase.management.web.rest.errors.BadRequestException::class.java)
+        }
+    }
+
+    @Test
+    @Transactional
     @Throws(Exception::class)
     fun updateNonExistingSource() {
         val databaseSizeBeforeUpdate = sourceRepository.findAll().size
