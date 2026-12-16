@@ -87,4 +87,33 @@ internal class KetoClientTest {
             runBlocking { KetoWriteClient("http://127.0.0.1:1").patch(project("p", "a"), emptySet()) }
         }
     }
+
+    @Test
+    fun delete_of_5k_tuples_succeeds_in_chunks() = runBlocking {
+        val tuples = KetoTupleProjector.tuples(
+            ProjectFacts("bulk5k", null, (1..5000).map { "b$it" }.toSet(), emptySet(), emptySet(), emptySet()),
+        )
+        write.patch(tuples, emptySet())
+        assertEquals(tuples.size, read.list(KetoObject("Project", "bulk5k")).size)
+        write.patch(emptySet(), tuples)
+        assertEquals(0, read.list(KetoObject("Project", "bulk5k")).size)
+    }
+
+    /** A request's max-depth can only lower the server limit (default 5), so the fixture must raise it. */
+    @Test
+    fun server_read_depth_limit_allows_six_hops() {
+        val chain = KetoContainer("/keto/depth-chain.opl.ts", setOf("User", "Group")).also { it.start() }
+        try {
+            val r = KetoReadClient(chain.readUrl)
+            val tuples = setOf(RelationTuple(KetoObject("Group", "g1"), "member", subjectId = "u")) +
+                (2..8).map { RelationTuple(KetoObject("Group", "g$it"), "member", subjectSet = SubjectSet("Group", "g${it - 1}", "member")) }
+            runBlocking {
+                KetoWriteClient(chain.writeUrl).patch(tuples, emptySet())
+                assertTrue(r.check(KetoObject("Group", "g7"), "member", "u"), "6 hops allowed at limit 10")
+                assertFalse(r.check(KetoObject("Group", "g8"), "member", "u", maxDepth = 3))
+            }
+        } finally {
+            chain.stop()
+        }
+    }
 }

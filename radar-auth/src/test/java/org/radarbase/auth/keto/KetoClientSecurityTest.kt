@@ -10,7 +10,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.Timeout
@@ -255,7 +254,6 @@ internal class KetoClientSecurityTest {
      * after the headers blocks check() until the peer closes the socket (never allows, but the 2 s
      * bound in the brief does not hold). Enable once the client bounds the whole exchange.
      */
-    @Disabled("Finding F1 (task-2-test-security-report.md): stalled body is not bounded by the 2 s timeout")
     @Test
     fun stalled_body_after_headers_throws_within_3s() {
         handler = { ex ->
@@ -292,7 +290,6 @@ internal class KetoClientSecurityTest {
      * new ones) makes list() loop and grow its result without bound. Enable once list() caps pages
      * or rejects a repeated token.
      */
-    @Disabled("Finding F2 (task-2-test-security-report.md): list() pagination is unbounded")
     @Test
     fun list_with_repeating_page_token_fails_instead_of_looping() = runBlocking {
         var n = 0

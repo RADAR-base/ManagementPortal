@@ -11,20 +11,29 @@ import java.net.http.HttpResponse
 import java.time.Duration
 
 /**
- * Keto v26.2.0 with an in-memory store, loaded with the committed `/keto/radar.opl.ts`.
- * Bad OPL still starts Keto with zero namespaces, so [containerIsStarted] asserts all of them loaded.
+ * Keto v26.2.0 with an in-memory store and `limit.max_read_depth` 10, loaded with [oplResource]
+ * (default: the committed `/keto/radar.opl.ts`). Bad OPL still starts Keto with zero namespaces,
+ * so [containerIsStarted] asserts exactly [namespaces] loaded.
+ *
+ * WARNING: with the in-memory DSN, a write that the client cancels (e.g. by timeout) can wipe
+ * Keto's data ("Unable to locate the table"); give such tests their own container.
  */
-class KetoContainer : GenericContainer<KetoContainer>(DockerImageName.parse("oryd/keto:v26.2.0")) {
+class KetoContainer(
+    oplResource: String = "/keto/radar.opl.ts",
+    private val namespaces: Set<String> = NAMESPACES,
+) : GenericContainer<KetoContainer>(DockerImageName.parse("oryd/keto:v26.2.0")) {
     init {
         val config = """
             dsn: memory
+            limit:
+              max_read_depth: 10
             namespaces:
               location: file:///etc/keto/radar.opl.ts
             serve:
               read: {host: 0.0.0.0, port: 4466}
               write: {host: 0.0.0.0, port: 4467}
         """.trimIndent()
-        val opl = KetoContainer::class.java.getResourceAsStream("/keto/radar.opl.ts")!!.use { it.readBytes() }
+        val opl = KetoContainer::class.java.getResourceAsStream(oplResource)!!.use { it.readBytes() }
         withCopyToContainer(Transferable.of(opl, 420), "/etc/keto/radar.opl.ts")
         withCopyToContainer(Transferable.of(config.toByteArray(), 420), "/etc/keto/keto.yml")
         withCommand("serve", "-c", "/etc/keto/keto.yml")
@@ -41,7 +50,7 @@ class KetoContainer : GenericContainer<KetoContainer>(DockerImageName.parse("ory
             HttpResponse.BodyHandlers.ofString(),
         )
         val loaded = Regex("\"name\"\\s*:\\s*\"([^\"]+)\"").findAll(response.body()).map { it.groupValues[1] }.toSet()
-        check(response.statusCode() == 200 && loaded == NAMESPACES) { "Keto OPL not loaded; namespaces=$loaded" }
+        check(response.statusCode() == 200 && loaded == namespaces) { "Keto OPL not loaded; namespaces=$loaded" }
     }
 
     companion object {

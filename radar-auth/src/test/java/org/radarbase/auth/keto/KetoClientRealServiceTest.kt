@@ -153,12 +153,8 @@ internal class KetoClientRealServiceTest {
         write.patch(emptySet(), t)
         write.patch(emptySet(), t) // delete again
         assertEquals(0, read.list(KetoObject(Ns.PROJECT, "idem")).size)
-        // Finding F4: Keto applies all inserts, then all deletes, whatever the order in the body,
-        // so a tuple in both sets ends up deleted (fails closed: a denial, never an allow).
-        write.patch(t, emptySet())
-        write.patch(t, t)
-        assertEquals(0, read.list(KetoObject(Ns.PROJECT, "idem")).size)
-        assertFalse(read.check(KetoObject(Ns.PROJECT, "idem"), "PROJECT_READ", "i1"))
+        // Finding F4: Keto applies inserts before deletes, so overlap would silently delete; refuse it.
+        assertThrows<IllegalArgumentException> { runBlocking { write.patch(t, t) } }
     }
 
     @Test
@@ -221,7 +217,7 @@ internal class KetoClientRealServiceTest {
                     val ex = assertThrows<KetoException> { runBlocking { call() } }
                     val ms = (System.nanoTime() - t0) / 1_000_000
                     log("paused $name -> ${ex.message} (cause ${ex.cause?.javaClass?.simpleName}) in $ms ms")
-                    assertTrue(ms < 3_000, "$name took $ms ms")
+                    assertTrue(ms < (if (name == "patch") 12_000 else 3_000), "$name took $ms ms") // writes get 10 s
                 }
             } finally {
                 victim.dockerClient.unpauseContainerCmd(victim.containerId).exec()
@@ -237,7 +233,7 @@ internal class KetoClientRealServiceTest {
                 val ex = assertThrows<KetoException> { runBlocking { call() } }
                 val ms = (System.nanoTime() - t0) / 1_000_000
                 log("stopped $name -> ${ex.message} (cause ${ex.cause?.javaClass?.simpleName}) in $ms ms")
-                assertTrue(ms < 3_000, "$name took $ms ms")
+                assertTrue(ms < (if (name == "patch") 12_000 else 3_000), "$name took $ms ms") // writes get 10 s
             }
         } finally {
             victim.stop()
