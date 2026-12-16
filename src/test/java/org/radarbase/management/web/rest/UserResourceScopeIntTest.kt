@@ -56,18 +56,18 @@ internal class UserResourceScopeIntTest(
     private val b get() = project("Radar-Pilot-01")
 
     /** A MockMvc whose caller [login] holds ROLE_PROJECT_ADMIN on [projects] (token roles come from this user). */
-    private fun callerMvc(login: String, vararg projects: Project): MockMvc {
+    private fun callerMvc(login: String, vararg projects: Project, authority: String = "ROLE_PROJECT_ADMIN"): MockMvc {
         val caller = User()
         caller.id = 99L
         caller.setLogin(login)
         caller.activated = true
-        caller.roles = projects.map { Role(Authority("ROLE_PROJECT_ADMIN"), it) }.toMutableSet()
+        caller.roles = projects.map { Role(Authority(authority), it) }.toMutableSet()
         val filter = OAuthHelper.createAuthenticationFilter(caller)
         filter.init(MockFilterConfig())
         return MockMvcBuilders.standaloneSetup(userResource).setCustomArgumentResolvers(pageableArgumentResolver)
             .setControllerAdvice(exceptionTranslator).setMessageConverters(jacksonMessageConverter)
             .addFilter<StandaloneMockMvcBuilder>(filter)
-            .defaultRequest<StandaloneMockMvcBuilder>(get("/").with(OAuthHelper.bearerToken(login, "x:ROLE_PROJECT_ADMIN")))
+            .defaultRequest<StandaloneMockMvcBuilder>(get("/").with(OAuthHelper.bearerToken(login, "x:$authority")))
             .build()
     }
 
@@ -194,9 +194,46 @@ internal class UserResourceScopeIntTest(
 
     @Test
     @Transactional
-    fun user_list_is_not_filtered_by_scope() {
-        // recorded choice (task 8): list needs the USER_READ scope only; per-scope filtering is a follow-up
+    fun user_list_not_scope_filtered_known_gap() {
+        // known gap, ruling R115: list needs the USER_READ scope only; per-scope filtering is a follow-up
         savedUser("scope-list-b", adminOf(b))
         perform(get("/api/users?login=scope-list-b"), callerMvc("pa-a", a)).andExpect(status().isOk)
+    }
+
+    private fun putRoles(mvc: MockMvc, login: String, vararg roles: RoleDTO) =
+        perform(put("/api/users/$login/roles").contentType(TestUtil.APPLICATION_JSON_UTF8).content(json(roles.toSet())), mvc)
+
+    @Test
+    @Transactional
+    fun owner_cannot_self_promote_through_roles_endpoint(): Unit = runBlocking {
+        val owner = savedUser("scope-owner", roleService.getProjectRole(RoleAuthority.PROJECT_OWNER, a.id!!))
+        putRoles(callerMvc("scope-owner", a, authority = "ROLE_PROJECT_OWNER"), "scope-owner", roleDto(a))
+            .andExpect(status().isForbidden)
+        assertThat(userRepository.findOneWithRolesByLogin("scope-owner")!!.roles.map { it.authority?.name })
+            .containsExactly("ROLE_PROJECT_OWNER")
+        assertThat(owner.id).isNotNull
+    }
+
+    @Test
+    @Transactional
+    fun roles_endpoint_is_scoped_to_target_user(): Unit = runBlocking {
+        savedUser("scope-roles-b", adminOf(b))
+        savedUser("scope-roles-a", adminOf(a))
+        val mvc = callerMvc("pa-a", a)
+        perform(get("/api/users/scope-roles-b/roles"), mvc).andExpect(status().isForbidden)
+        putRoles(mvc, "scope-roles-b", roleDto(a)).andExpect(status().isForbidden)
+        perform(get("/api/users/scope-roles-a/roles"), mvc).andExpect(status().isOk)
+        putRoles(mvc, "scope-roles-a", roleDto(a, RoleAuthority.PROJECT_OWNER)).andExpect(status().isNoContent)
+    }
+
+    @Test
+    @Transactional
+    fun scope_denials_are_generic_and_malformed_roles_are_400(): Unit = runBlocking {
+        val mvc = callerMvc("pa-caller-x", a)
+        val body = create(mvc, vm("scope-gen", roleDto(b))).andExpect(status().isForbidden).andReturn().response.contentAsString
+        assertThat(body).doesNotContain(b.projectName).doesNotContain("pa-caller-x")
+        create(mvc, vm("scope-gen2", roleDto(null))).andExpect(status().isBadRequest)
+        val unknown = RoleDTO().also { it.authorityName = "ROLE_PROJECT_ADMIN"; it.projectId = 987654L }
+        create(mvc, vm("scope-gen3", unknown)).andExpect(status().isForbidden)
     }
 }

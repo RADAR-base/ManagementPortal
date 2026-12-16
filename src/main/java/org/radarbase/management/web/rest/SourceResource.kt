@@ -7,6 +7,7 @@ import org.radarbase.management.domain.Source
 import org.radarbase.management.repository.SourceRepository
 import org.radarbase.management.security.Constants
 import org.radarbase.management.security.NotAuthorizedException
+import org.radarbase.management.web.rest.errors.ErrorConstants
 import org.radarbase.management.service.AuthService
 import org.radarbase.management.service.ResourceUriService
 import org.radarbase.management.service.SourceService
@@ -41,8 +42,29 @@ import javax.validation.Valid
 class SourceResource(
     @Autowired private val sourceService: SourceService,
     @Autowired private val sourceRepository: SourceRepository,
-    @Autowired private val authService: AuthService
+    @Autowired private val authService: AuthService,
+    @Autowired private val projectRepository: org.radarbase.management.repository.ProjectRepository,
 ) {
+
+    /**
+     * Authorizes [permission] on the project the body refers to, loaded from the database by id (the
+     * persisted reference); an id and name that disagree are refused. The body is rewritten to the stored name.
+     */
+    private fun authorizeProject(permission: Permission, project: org.radarbase.management.service.dto.MinimalProjectDetailsDTO?) {
+        val stored = project?.id?.let { projectRepository.findOneWithEagerRelationships(it) }
+        if (stored != null && project.projectName != null && project.projectName != stored.projectName) {
+            throw org.radarbase.management.web.rest.errors.BadRequestException(
+                "The project id and name do not refer to the same project", ENTITY_NAME, ErrorConstants.ERR_VALIDATION
+            )
+        }
+        val name = if (project?.id != null) stored?.projectName else project?.projectName
+        authService.checkPermission(permission, { e: EntityDetails ->
+            if (project != null) {
+                e.project(name)
+            }
+        })
+    }
+
 
     /**
      * POST  /sources : Create a new source.
@@ -58,11 +80,7 @@ class SourceResource(
     fun createSource(@RequestBody @Valid sourceDto: SourceDTO?): ResponseEntity<SourceDTO> {
         log.debug("REST request to save Source : {}", sourceDto)
         val project = sourceDto!!.project
-        authService.checkPermission(Permission.SOURCE_CREATE, { e: EntityDetails ->
-            if (project != null) {
-                e.project(project.projectName)
-            }
-        })
+        authorizeProject(Permission.SOURCE_CREATE, project)
 
         return if (sourceDto.id != null) {
             ResponseEntity.badRequest().headers(
@@ -116,11 +134,7 @@ class SourceResource(
             return createSource(sourceDto)
         }
         val project = sourceDto.project
-        authService.checkPermission(Permission.SOURCE_UPDATE, { e: EntityDetails ->
-            if (project != null) {
-                e.project(project.projectName)
-            }
-        })
+        authorizeProject(Permission.SOURCE_UPDATE, project)
         val updatedSource: SourceDTO? = sourceService.updateSource(sourceDto)
         return ResponseEntity.ok().headers(
             HeaderUtil.createEntityUpdateAlert(ENTITY_NAME, sourceDto.sourceName)

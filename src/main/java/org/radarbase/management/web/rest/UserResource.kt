@@ -251,7 +251,7 @@ class UserResource(
     )
     fun getUserRoles(@PathVariable login: String): ResponseEntity<Set<RoleDTO>> {
         log.debug("REST request to read User roles: {}", login)
-        authService.checkPermission(Permission.ROLE_READ, { e: EntityDetails -> e.user(login) })
+        userScopeChecker.checkTarget(Permission.ROLE_READ, login)
         return ResponseUtil.wrapOrNotFound(
             Optional.ofNullable(userService.getUserDtoWithAuthoritiesByLogin(login).let { obj: UserDTO? -> obj?.roles })
         )
@@ -272,6 +272,8 @@ class UserResource(
         @PathVariable login: String?, @RequestBody roleDtos: Set<RoleDTO>?
     ): ResponseEntity<Void> {
         log.debug("REST request to update User roles: {} to {}", login, roleDtos)
+        // target rule on the stored user and USER_UPDATE per added/removed role; the service re-checks ROLE_UPDATE
+        userScopeChecker.checkUpdateByLogin(Permission.USER_UPDATE, login, roleDtos)
         authService.checkPermission(Permission.ROLE_UPDATE, { e: EntityDetails -> e.user(login) })
         userService.updateRoles(login!!, roleDtos)
         return ResponseEntity.noContent().build()

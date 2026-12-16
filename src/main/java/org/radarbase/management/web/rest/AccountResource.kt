@@ -140,9 +140,14 @@ class AccountResource(
         authentication: Authentication
     ): ResponseEntity<Void> {
         // the update applies to the caller's own user, so that is what is authorized (not the body's login)
-        authService.checkPermission(Permission.USER_UPDATE, { e: EntityDetails -> e.user(authentication.name) })
+        val login = try {
+            authentication.name
+        } catch (ex: IllegalStateException) {
+            throw NotAuthorizedException("Not authorized for this request") // token without a usable name
+        }
+        authService.checkPermission(Permission.USER_UPDATE, { e: EntityDetails -> e.user(login) })
         userService.updateUser(
-            authentication.name, userDto.firstName,
+            login, userDto.firstName,
             userDto.lastName, userDto.email, userDto.langKey
         )
         return ResponseEntity(HttpStatus.NO_CONTENT)

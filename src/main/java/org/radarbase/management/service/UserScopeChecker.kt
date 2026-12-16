@@ -9,9 +9,9 @@ import org.radarbase.management.repository.ProjectRepository
 import org.radarbase.management.repository.UserRepository
 import org.radarbase.management.security.NotAuthorizedException
 import org.radarbase.management.service.dto.RoleDTO
+import org.radarbase.management.web.rest.errors.BadRequestException
 import org.radarbase.management.web.rest.errors.EntityName
 import org.radarbase.management.web.rest.errors.ErrorConstants
-import org.radarbase.management.web.rest.errors.NotFoundException
 import org.springframework.stereotype.Component
 import org.springframework.transaction.annotation.Transactional
 
@@ -48,8 +48,14 @@ class UserScopeChecker(
      * Updating the user with [id] to hold [newRoles]: the target rule on the stored user (by id, not by the
      * body's login) AND [permission] in each added and each removed role's scope.
      */
-    fun checkUpdate(permission: Permission, id: Long?, newRoles: Set<RoleDTO>?) {
-        val target = id?.let { userRepository.findById(it).orElse(null) }
+    fun checkUpdate(permission: Permission, id: Long?, newRoles: Set<RoleDTO>?) =
+        checkUpdate(permission, id?.let { userRepository.findById(it).orElse(null) }, newRoles)
+
+    /** As [checkUpdate], for the stored user with [login] (the roles endpoint). */
+    fun checkUpdateByLogin(permission: Permission, login: String?, newRoles: Set<RoleDTO>?) =
+        checkUpdate(permission, login?.let { userRepository.findOneWithRolesByLogin(it) }, newRoles)
+
+    private fun checkUpdate(permission: Permission, target: User?, newRoles: Set<RoleDTO>?) {
         checkTarget(permission, target, target?.login)
         val newKeys = newRoles.orEmpty().map { Triple(it.authorityName, it.projectId, it.organizationId) }.toSet()
         val current = target?.roles.orEmpty()
@@ -64,9 +70,11 @@ class UserScopeChecker(
         val scopes = target?.roles.orEmpty().map { scopeOf(it) }.distinct()
         val candidates = if (scopes.isEmpty() || Scope() in scopes) listOf(Scope()) else scopes
         if (candidates.none { passes { check(permission, it) } }) {
-            throw NotAuthorizedException("Not authorized to access this user.")
+            throw denied()
         }
     }
+
+    private fun denied() = NotAuthorizedException(DENIED)
 
     private fun passes(block: () -> Unit): Boolean = try {
         block()
@@ -81,7 +89,12 @@ class UserScopeChecker(
             scope.organization != null -> Permission.Entity.ORGANIZATION
             else -> permission.entity
         }
-        authService.checkPermission(permission, { it.project(scope.project).organization(scope.organization) }, entity)
+        try {
+            authService.checkPermission(permission, { it.project(scope.project).organization(scope.organization) }, entity)
+        } catch (ex: NotAuthorizedException) {
+            // the default text names the caller and the project or organization
+            throw denied()
+        }
     }
 
     private fun scopeOf(role: Role): Scope = when (role.role?.scope) {
@@ -94,14 +107,18 @@ class UserScopeChecker(
         when (RoleService.getRoleAuthority(dto).scope) {
             RoleAuthority.Scope.GLOBAL -> Scope()
             RoleAuthority.Scope.ORGANIZATION -> Scope(
-                organization = organizationRepository.findById(dto.organizationId!!).orElseThrow { notFound() }.name
+                organization = organizationRepository.findById(malformed(dto.organizationId)).orElseThrow { denied() }.name
             )
-            RoleAuthority.Scope.PROJECT -> projectRepository.findByIdWithOrganization(dto.projectId!!)
-                ?.let { Scope(it.projectName, it.organizationName) } ?: throw notFound()
+            RoleAuthority.Scope.PROJECT -> projectRepository.findByIdWithOrganization(malformed(dto.projectId))
+                ?.let { Scope(it.projectName, it.organizationName) } ?: throw denied() // unknown id looks like a denied one
         }
     }.distinct()
 
-    private fun notFound() = NotFoundException(
-        "Cannot find project or organization for role", EntityName.USER, ErrorConstants.ERR_INVALID_AUTHORITY,
+    private fun malformed(id: Long?): Long = id ?: throw BadRequestException(
+        "A role needs the id of its project or organization", EntityName.USER, ErrorConstants.ERR_VALIDATION,
     )
+
+    private companion object {
+        const val DENIED = "Not authorized to access this user."
+    }
 }
