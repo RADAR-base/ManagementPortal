@@ -1,6 +1,12 @@
 package org.radarbase.auth.keto
 
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -13,12 +19,21 @@ import org.junit.jupiter.api.Timeout
 import org.radarbase.auth.authorization.AuthorityReference
 import org.radarbase.auth.authorization.EntityDetails
 import org.radarbase.auth.authorization.EntityRelationService
+import org.radarbase.auth.authorization.KetoAuthorizationOracle
 import org.radarbase.auth.authorization.MPAuthorizationOracle
 import org.radarbase.auth.authorization.Permission
 import org.radarbase.auth.authorization.RoleAuthority
 import org.radarbase.auth.token.DataRadarToken
 import org.testcontainers.DockerClientFactory
 import java.io.File
+import java.net.InetSocketAddress
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.time.Instant
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -38,7 +53,10 @@ internal class KetoOplIntegrationTest {
     private lateinit var readClient: KetoReadClient
     private lateinit var writeClient: KetoWriteClient
     private val plain = World { it }
-    private val awkward = World(::decorate)
+    private val awkward = World(n = ::decorate)
+    // Task 3: same worlds with real UUID source ids (R15/R27), own prefix so their tuples don't mix with the above
+    private val plainUuid = World(realIds = true) { "U$it" }
+    private val awkwardUuid = World(realIds = true) { decorate("U$it") }
     private val report = StringBuilder()
 
     @BeforeAll
@@ -47,7 +65,7 @@ internal class KetoOplIntegrationTest {
         keto = KetoContainer().also { it.start() }
         readClient = KetoReadClient(keto.readUrl)
         writeClient = KetoWriteClient(keto.writeUrl)
-        writeTuples(plain.tuples() + awkward.tuples() + collisionTuples)
+        writeTuples(plain.tuples() + awkward.tuples() + collisionTuples + plainUuid.tuples() + awkwardUuid.tuples())
     }
 
     @AfterAll
@@ -99,6 +117,113 @@ internal class KetoOplIntegrationTest {
         val src = KetoObject.sourceById(plain.source("srcA").id)
         assertTrue(check(src, "SOURCE_READ", orgAdmin))
         assertFalse(check(src, "SOURCE_READ", orgAdmin, maxDepth = 4))
+    }
+
+    @Test
+    @Timeout(value = 400, unit = TimeUnit.SECONDS)
+    fun oracle_matrix_plain_uuid() = oracleMatrix(plainUuid, "oracle-plain")
+
+    @Test
+    @Timeout(value = 400, unit = TimeUnit.SECONDS)
+    fun oracle_matrix_awkward_uuid() = oracleMatrix(awkwardUuid, "oracle-awkward")
+
+    /**
+     * Task 3: the real [KetoAuthorizationOracle] (steps 1-5, its own object mapping and UUID-shape
+     * rule) against [MPAuthorizationOracle] for every caller x permission x probe. Disagreements
+     * must match expected-differences.txt, and every decision must equal this test's step 3-4
+     * reference ([ketoObjects] + raw checks). Keto answers through a memoising pass-through, so each
+     * distinct check reaches the real Keto once.
+     */
+    private fun oracleMatrix(w: World, label: String) {
+        val relations = object : EntityRelationService {
+            override suspend fun findOrganizationOfProject(project: String): String? = w.projectOrg[project]
+        }
+        val mp = MPAuthorizationOracle(relations)
+        val probes = w.probes() + listOf(
+            Probe("scopeOrg:projLegacy", Permission.Entity.ORGANIZATION, EntityDetails(project = w.pL)),
+            Probe("scopeOrg:projGhost", Permission.Entity.ORGANIZATION, EntityDetails(project = w.n("projGhost"))),
+            Probe("scopeProj:srcA", Permission.Entity.PROJECT, w.source("srcA").let { EntityDetails(project = it.project, subject = it.subject, source = it.id) }),
+        )
+        MemoProxy(keto.readUrl).use { proxy ->
+            val client = KetoReadClient(proxy.url)
+            val keto = KetoAuthorizationOracle(client, relations)
+            val sem = Semaphore(64)
+            class Out(val row: Row, val reference: Boolean)
+            val outs = runBlocking(Dispatchers.IO) {
+                w.callers.flatMap { c ->
+                    val token = w.token(c)
+                    probes.flatMap { pr ->
+                        Permission.values().map { p ->
+                            async {
+                                sem.withPermit {
+                                    val scope = pr.scope ?: p.entity
+                                    val o = mp.hasPermission(token, p, pr.entity.copy(), scope)
+                                    val k = keto.hasPermission(token, p, pr.entity.copy(), scope)
+                                    val checks = ketoObjects(w, pr.entity.copy(), scope)
+                                    val ref = client.check(KetoObject.PLATFORM, p.name, c.login) ||
+                                        (checks != null && checks.all { client.check(it, p.name, c.login) })
+                                    Out(Row(c.key, p, pr.label, o, k), ref)
+                                }
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+            val rows = outs.map { it.row }.filter { it.oracle != it.keto }
+            val offReference = outs.filter { it.row.keto != it.reference }
+            val rules = ExpectedDifference.load()
+            val unexpected = rows.filter { r -> rules.none { it.matches(r) } }
+            synchronized(report) {
+                report.appendLine(
+                    "== $label: ${outs.size} decisions, ${proxy.forwarded.get()} distinct Keto checks, ${rows.size} disagreements, " +
+                        "${unexpected.size} unexpected, ${offReference.size} differ from the step 3-4 reference",
+                )
+                rules.forEach { rule -> report.appendLine("  ${rule.id}: ${rows.count { rule.matches(it) }}") }
+                unexpected.groupBy { "${it.oracle}->${it.keto} ${it.permission.entity} ${it.caller} ${it.probe}" }
+                    .forEach { (k, v) -> report.appendLine("  UNEXPECTED $k x${v.size} e.g. ${v.first().permission.name}") }
+                offReference.take(20).forEach { report.appendLine("  OFF-REFERENCE ${it.row}") }
+            }
+            assertEquals(0, proxy.errors.get(), "Keto errors through the pass-through")
+            assertTrue(offReference.isEmpty()) { "${offReference.size} oracle decisions differ from steps 3-4, e.g. ${offReference.take(5).map { it.row }}" }
+            assertTrue(unexpected.isEmpty()) {
+                "${unexpected.size} of ${rows.size} disagreements match no rule, e.g. " +
+                    unexpected.take(5).joinToString { "${it.caller} ${it.permission.name} ${it.probe} oracle=${it.oracle} keto=${it.keto}" }
+            }
+        }
+    }
+
+    /** Forwards to Keto and memoises each distinct request (URL + body). */
+    private class MemoProxy(target: String) : AutoCloseable {
+        private val client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()
+        private val cache = ConcurrentHashMap<String, CompletableFuture<HttpResponse<String>>>()
+        private val pool = Executors.newFixedThreadPool(64)
+        val forwarded = java.util.concurrent.atomic.AtomicInteger()
+        val errors = java.util.concurrent.atomic.AtomicInteger()
+        private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 256).apply {
+            executor = pool
+            createContext("/") { ex ->
+                val body = ex.requestBody.readAllBytes().decodeToString()
+                val response = cache.computeIfAbsent(ex.requestURI.toString() + "\n" + body) {
+                    forwarded.incrementAndGet()
+                    client.sendAsync(
+                        HttpRequest.newBuilder(URI.create(target + ex.requestURI)).header("Content-Type", "application/json")
+                            .POST(HttpRequest.BodyPublishers.ofString(body)).build(),
+                        HttpResponse.BodyHandlers.ofString(),
+                    )
+                }.get()
+                if (response.statusCode() != 200) errors.incrementAndGet()
+                val bytes = response.body().toByteArray()
+                ex.sendResponseHeaders(response.statusCode(), bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+            start()
+        }
+        val url = "http://127.0.0.1:${server.address.port}"
+
+        override fun close() {
+            server.stop(0)
+            pool.shutdownNow()
+        }
     }
 
     // ---------- matrix -----------------------------------------------------------------------
@@ -217,7 +342,10 @@ internal class KetoOplIntegrationTest {
 
     private class Probe(val label: String, val scope: Permission.Entity? = null, val entity: EntityDetails)
 
-    private class World(val n: (String) -> String) {
+    private class World(val realIds: Boolean = false, val n: (String) -> String) {
+        /** A source id: the decorated key, or (realIds) a UUID derived from it. */
+        private fun sid(key: String) = if (realIds) UUID.nameUUIDFromBytes(n(key).toByteArray()).toString() else n(key)
+
         val oA = n("orgA")
         val oB = n("orgB")
         val pA1 = n("projA1")
@@ -259,11 +387,11 @@ internal class KetoOplIntegrationTest {
         val callers = staffCallers + participants
 
         val sources = listOf(
-            Src("srcA", n("uuid-srcA"), n("phone-A"), login("partA"), pA1),
-            Src("srcMoved", n("uuid-srcMoved"), n("phone-Moved"), partMoved, pB1),
-            Src("srcInactive", n("uuid-srcInactive"), n("phone-Inactive"), login("partInactive"), pA1),
-            Src("srcUnA", n("uuid-srcUnA"), n("phone-UnA"), null, pA1),
-            Src("srcLegacy", n("uuid-srcLegacy"), n("phone-Legacy"), null, pL),
+            Src("srcA", sid("uuid-srcA"), n("phone-A"), login("partA"), pA1),
+            Src("srcMoved", sid("uuid-srcMoved"), n("phone-Moved"), partMoved, pB1),
+            Src("srcInactive", sid("uuid-srcInactive"), n("phone-Inactive"), login("partInactive"), pA1),
+            Src("srcUnA", sid("uuid-srcUnA"), n("phone-UnA"), null, pA1),
+            Src("srcLegacy", sid("uuid-srcLegacy"), n("phone-Legacy"), null, pL),
         )
         val sourceIds = sources.map { it.id }.toSet()
 
