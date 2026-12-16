@@ -131,8 +131,38 @@ class KetoAuthorizationOracle(
             } else {
                 null
             },
+            // an ancestor named above an unnamed link: resolve the link from the stored tuples (Task 4)
+            if (source != null && subject == null && project != null) {
+                suspend { project in storedProjects(KetoObjects.source(source)) }
+            } else {
+                null
+            },
+            if (source != null && subject == null && project == null && organization != null) {
+                suspend { inOrganization(storedProjects(KetoObjects.source(source)), organization) }
+            } else {
+                null
+            },
+            if (subject != null && project == null && organization != null) {
+                suspend { inOrganization(storedProjects(KetoObject(Ns.SUBJECT, subject)), organization) }
+            } else {
+                null
+            },
         )
     }
+
+    /** The stored projects of a Subject (current and former) or of a Source (its subject's, else its own). */
+    private suspend fun storedProjects(o: KetoObject): Set<String> = keto.list(o).flatMapTo(HashSet()) { t ->
+        val set = t.subjectSet
+        when {
+            set == null -> emptySet()
+            set.namespace == Ns.PROJECT && t.relation in PROJECT_LINKS -> setOf(set.id)
+            o.namespace == Ns.SOURCE && set.namespace == Ns.SUBJECT && t.relation == "subject" -> storedProjects(KetoObject(Ns.SUBJECT, set.id))
+            else -> emptySet()
+        }
+    }
+
+    private suspend fun inOrganization(projects: Set<String>, organization: String) =
+        projects.any { keto.check(KetoObject(Ns.PROJECT, it), "organization", SubjectSet(Ns.ORGANIZATION, organization)) }
 
     override fun hasScope(identity: RadarToken, permission: Permission) = tokenOracle.hasScope(identity, permission)
 
@@ -144,5 +174,6 @@ class KetoAuthorizationOracle(
 
     companion object {
         private val logger = LoggerFactory.getLogger(KetoAuthorizationOracle::class.java)
+        private val PROJECT_LINKS = setOf("project", "former_projects")
     }
 }

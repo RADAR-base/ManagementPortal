@@ -191,6 +191,20 @@ internal class KetoAuthorizationOracleTest {
     }
 
     @Test
+    fun ancestry_named_past_an_unnamed_link_denies() {
+        // Task 4 parity: a project or organization named above an unnamed subject/project must be a stored one too
+        assertTrue(allowed(staff("admA"), Permission.SOURCE_UPDATE, EntityDetails(project = "projA", source = srcA)), "consistent")
+        assertFalse(allowed(staff("admA"), Permission.SOURCE_UPDATE, EntityDetails(project = "projB", source = srcA)))
+        assertFalse(allowed(staff("admA"), Permission.SOURCE_UPDATE, EntityDetails(project = "projB", source = "phone-A")))
+        assertTrue(allowed(staff("orgAdmA"), Permission.SUBJECT_READ, EntityDetails(organization = "orgA", subject = "partA")), "consistent")
+        assertFalse(allowed(staff("orgAdmA"), Permission.SUBJECT_READ, EntityDetails(organization = "orgB", subject = "partA")))
+        assertFalse(allowed(staff("orgAdmA"), Permission.SOURCE_READ, EntityDetails(organization = "orgB", source = srcA)))
+        assertFalse(allowed(staff("orgAdmA"), Permission.SOURCE_READ, EntityDetails(organization = "orgB", subject = "partA", source = srcA)))
+        // a moved subject's former project counts, as for the adjacent check
+        assertTrue(allowed(staff("admA"), Permission.SUBJECT_READ, EntityDetails(organization = "orgA", subject = "partMoved")))
+    }
+
+    @Test
     fun ancestry_check_error_denies() = withStubKeto({ body -> if ("subject_set" in body) null else "Platform" !in body }) { oracle, _ ->
         assertFalse(runBlocking { oracle.hasPermission(staff("admA"), Permission.SUBJECT_READ, EntityDetails(project = "projA", subject = "partA")) })
     }
