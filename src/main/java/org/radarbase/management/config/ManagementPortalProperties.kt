@@ -14,6 +14,7 @@ data class ManagementPortalProperties @ConstructorBinding constructor(
     val catalogueServer: CatalogueServer,
     val account: Account ,
     val siteSettings: SiteSettings,
+    val authorization: Authorization = Authorization(),
 ) {
     data class IdentityServer @ConstructorBinding constructor(
         val internal: Boolean = true,
@@ -79,5 +80,19 @@ data class ManagementPortalProperties @ConstructorBinding constructor(
 
     data class SiteSettings @ConstructorBinding constructor(
         val hiddenSubjectFields: List<String>,
+    )
+
+    data class Authorization @ConstructorBinding constructor(
+        val keto: Keto = Keto(),
+    )
+
+    /**
+     * Keto endpoints. The sync relay runs only when [writeUrl] is set. [ownedRelations] ("Namespace#relation")
+     * limits which tuples MP may write and delete; empty means all pairs MP's projector emits.
+     */
+    data class Keto @ConstructorBinding constructor(
+        val readUrl: String? = null,
+        val writeUrl: String? = null,
+        val ownedRelations: Set<String> = emptySet(),
     )
 }

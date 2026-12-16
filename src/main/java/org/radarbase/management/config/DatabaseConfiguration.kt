@@ -18,7 +18,7 @@ import javax.sql.DataSource
 
 @Configuration
 @EnableJpaRepositories(
-    basePackages = ["org.radarbase.management.repository"],
+    basePackages = ["org.radarbase.management.repository", "org.radarbase.management.keto"],
     repositoryFactoryBeanClass = EnversRevisionRepositoryFactoryBean::class
 )
 @EnableJpaAuditing(auditorAwareRef = "springSecurityAuditorAware")

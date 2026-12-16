@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.4.xsd">
+
+    <!-- Transactional outbox: a marker row per changed entity, written in the changing transaction. -->
+    <changeSet id="20261216130000-keto-1" author="radar">
+        <createTable tableName="keto_sync_queue">
+            <column name="id" type="bigint" autoIncrement="true">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="entity_type" type="varchar(16)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="entity_key" type="varchar(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="previous_key" type="varchar(255)"/>
+            <column name="created_at" type="timestamp" defaultValueComputed="CURRENT_TIMESTAMP">
+                <constraints nullable="false"/>
+            </column>
+            <column name="attempts" type="int" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+            <!-- varchar, not text: Hibernate schema validation maps String to varchar; the relay truncates to 4000. -->
+            <column name="last_error" type="varchar(4000)"/>
+            <column name="processed_at" type="timestamp"/>
+        </createTable>
+        <createIndex indexName="idx_keto_sync_queue_processed" tableName="keto_sync_queue">
+            <column name="processed_at"/>
+            <column name="id"/>
+        </createIndex>
+    </changeSet>
+</databaseChangeLog>
