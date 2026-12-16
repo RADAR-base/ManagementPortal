@@ -153,6 +153,7 @@ class KetoAuthorizationOracle(
         )
     }
 
+    // shortcut: each unnamed link costs 1-2 extra Keto list calls and one check per stored project; fine for shadow mode, cache or batch before enforcement.
     /** The stored projects of a Subject (current and former) or of a Source (its subject's, else its own). */
     private suspend fun storedProjects(o: KetoObject): Set<String> = keto.list(o).flatMapTo(HashSet()) { t ->
         val set = t.subjectSet

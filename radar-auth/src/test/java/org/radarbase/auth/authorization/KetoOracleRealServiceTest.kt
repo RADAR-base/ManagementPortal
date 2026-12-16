@@ -535,7 +535,7 @@ internal class KetoOracleRealServiceTest {
 
     private class Log(val appender: ListAppender<ILoggingEvent>) {
         fun await(marker: String): String {
-            val deadline = System.nanoTime() + 3_000_000_000
+            val deadline = System.nanoTime() + 15_000_000_000 // polls: a loaded machine logs late
             while (System.nanoTime() < deadline) {
                 synchronized(appender.list) { appender.list.toList() }
                     .firstOrNull { marker in it.formattedMessage }?.let { return it.formattedMessage }
