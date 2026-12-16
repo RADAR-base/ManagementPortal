@@ -76,12 +76,13 @@ internal class WebhookResourceIntTest(
     private val unknownIdentities = CopyOnWriteArrayList<String>()
     private val deletedIdentities = CopyOnWriteArrayList<String>()
     @Volatile private var deleteFails = false
+    @Volatile private var lookupDelayMs = 0L
 
     private fun propertiesWithKey(key: String?) =
         properties.copy(identityServer = properties.identityServer.copy(webhookApiKey = key))
 
-    private fun resource(users: UserService = userService) = WebhookResource(
-        subjectService, projectService, users, userRepository, objectMapper, propertiesWithKey(KEY),
+    private fun resource(users: UserService = userService, subjects: SubjectService = subjectService) = WebhookResource(
+        subjects, projectService, users, userRepository, objectMapper, propertiesWithKey(KEY),
     ).also {
         it.sessionService = SessionService("http://127.0.0.1:${kratos.address.port}")
         it.kratosAdmin = KratosAdminClient("http://127.0.0.1:${kratos.address.port}")
@@ -111,6 +112,7 @@ internal class WebhookResourceIntTest(
             }
             createContext("/admin/identities/") { exchange ->
                 val id = exchange.requestURI.path.substringAfterLast('/')
+                if (lookupDelayMs > 0) Thread.sleep(lookupDelayMs)
                 val code = when {
                     exchange.requestMethod == "DELETE" && deleteFails -> 500
                     exchange.requestMethod == "DELETE" -> { deletedIdentities += id; 204 }
@@ -333,7 +335,8 @@ internal class WebhookResourceIntTest(
 
     @Test
     fun refuses_to_start_with_a_missing_placeholder_or_short_key() {
-        val bad = listOf(null, "", "   ", "x", "k".repeat(31), "change-me-kratos-webhook-key", "Change-Me-" + "k".repeat(40))
+        val bad = listOf(null, "", "   ", "x", "k".repeat(31), "change-me-kratos-webhook-key", "Change-Me-" + "k".repeat(40),
+            " " + "k".repeat(32), "k".repeat(32) + " ", "k".repeat(16) + " " + "k".repeat(16), "k".repeat(31) + "\u00e9")
         for (key in bad) {
             assertThatThrownBy { KratosWebhookKeyFilter(key) }
                 .isInstanceOf(IllegalStateException::class.java)
@@ -439,6 +442,43 @@ internal class WebhookResourceIntTest(
         assertThat(deletedIdentities).containsExactly("fail-identity")
         assertThat(userRepository.findOneByLogin("fail-login")).isNull()
         assertThat(subjectCount()).isEqualTo(before)
+    }
+
+    @Test
+    fun a_failed_subject_delete_keeps_the_identity_and_fails_the_call() {
+        existingSubject("probe2-login", "probe2-identity")
+        val probe = userService.getUserWithAuthoritiesByLogin("probe2-login")
+        val failingUsers = mock<UserService> {
+            on { getUserWithAuthoritiesByLogin(any()) } doReturn probe
+            onBlocking { updateUser(any(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull()) } doThrow RuntimeException("kratos down")
+        }
+        val failingSubjects = mock<SubjectService> {
+            onBlocking { createSubject(any<String>(), any<ProjectDTO>(), any<String>(), any<Map<String, String>>()) } doReturn
+                SubjectDTO().apply { login = "keep-login" }
+            on { deleteSubject(any()) } doThrow RuntimeException("db down")
+        }
+        val ongoing = project(ProjectStatus.ONGOING)
+        val result = runCatching {
+            runBlocking { resource(failingUsers, failingSubjects).createSubject(body("keep-identity", ongoing, "keep-login")) }
+        }
+        assertThat(result.isFailure).isTrue()
+        assertThat(deletedIdentities).isEmpty()
+    }
+
+    @Test
+    fun a_slow_kratos_admin_is_cut_off_after_three_seconds() {
+        lookupDelayMs = 8000
+        val started = System.nanoTime()
+        val result = runCatching {
+            runBlocking { resource().createSubject(body("slow-identity", project(ProjectStatus.ONGOING), "slow-login")) }
+        }
+        assertThat(result.isFailure).isTrue()
+        assertThat((System.nanoTime() - started) / 1_000_000).isLessThan(5000)
+    }
+
+    @Test
+    fun the_key_filter_covers_every_path_that_spring_security_ignores() {
+        assertThat(KratosWebhookKeyFilter.URL_PATTERN).isEqualTo("/api/webhook/*")
     }
 
     @Test

@@ -10,14 +10,14 @@ import java.time.Duration
 
 /** The two Kratos admin calls the registration webhooks need: does an identity exist, and delete it. */
 class KratosAdminClient(private val adminUrl: String) {
-    private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
+    private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build()
 
     private fun uri(identityId: String) =
         URI.create("$adminUrl/admin/identities/" + URLEncoder.encode(identityId, Charsets.UTF_8).replace("+", "%20"))
 
-    // blocks the request thread for at most the 10s timeout; staying on that thread keeps the caller's transaction context
+    // blocks the request thread for at most 3s (the request timeout starts before the connect, which has 2s of its own); staying on that thread keeps the caller's transaction context
     private fun status(builder: HttpRequest.Builder): Int =
-        http.send(builder.timeout(Duration.ofSeconds(10)).build(), HttpResponse.BodyHandlers.discarding()).statusCode()
+        http.send(builder.timeout(Duration.ofSeconds(3)).build(), HttpResponse.BodyHandlers.discarding()).statusCode()
 
     /** True when Kratos knows the identity, false on 404; any other answer is an [IOException]. */
     fun identityExists(identityId: String): Boolean =

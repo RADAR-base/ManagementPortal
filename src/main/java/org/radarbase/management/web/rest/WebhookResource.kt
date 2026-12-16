@@ -114,13 +114,19 @@ internal class WebhookResource(
 
     /**
      * Removes what this call made (the subject, if it created one) and the Kratos identity, then
-     * refuses the sign-up. If the identity cannot be deleted the failure is raised so that Kratos retries.
+     * refuses the sign-up. If either delete fails the failure is raised so that Kratos retries, and the
+     * identity is kept while a subject may still be linked to it. If a concurrent call has meanwhile
+     * linked the identity to a subject, that call won: nothing is deleted and the sign-up succeeds (N1).
      */
     private suspend fun compensated(identityId: String, subjectLogin: String?): ResponseEntity<Any> {
+        userRepository.findOneByIdentity(identityId)?.let {
+            if (subjectLogin == null || it.login != subjectLogin) return ResponseEntity.status(HttpStatus.CREATED).build()
+        }
         try {
             subjectLogin?.let { subjectService.deleteSubject(it) }
         } catch (ex: Exception) {
             logger.error("Could not delete subject {} created for identity {}: {}", subjectLogin, identityId, ex.message)
+            throw IllegalStateException("Could not delete subject $subjectLogin, keeping Kratos identity $identityId", ex)
         }
         try {
             kratosAdmin.deleteIdentity(identityId)
