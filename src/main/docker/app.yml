@@ -17,7 +17,7 @@ services:
             - MANAGEMENTPORTAL_IDENTITYSERVER_ADMINEMAIL=admin-email-here@radar-base.net
             - MANAGEMENTPORTAL_IDENTITYSERVER_PUBLICURL=http://kratos:4433
             - MANAGEMENTPORTAL_IDENTITYSERVER_ADMINURL=http://kratos-admin:4434
-            - MANAGEMENTPORTAL_IDENTITYSERVER_WEBHOOKAPIKEY=${KRATOS_WEBHOOK_API_KEY:-change-me-kratos-webhook-key} # must match the key Kratos sends (ory_stack.yml)
+            - MANAGEMENTPORTAL_IDENTITYSERVER_WEBHOOKAPIKEY=${KRATOS_WEBHOOK_API_KEY:?set KRATOS_WEBHOOK_API_KEY to a random secret of at least 32 characters} # must match the key Kratos sends (ory_stack.yml)
             - MANAGEMENTPORTAL_AUTHSERVER_INTERNAL=false # IF using external auth server like ORY Hydra
             - MANAGEMENTPORTAL_AUTHSERVER_TOKENURL=http://hydra:4444/hydra/oauth2/token
             - MANAGEMENTPORTAL_AUTHSERVER_ADMINURL=http://hydra:4445

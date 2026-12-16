@@ -14,7 +14,7 @@ KEY = open(sys.argv[1]).read().strip()
 MPLOG = sys.argv[2]
 SECTIONS = sys.argv[3:] or ["1", "2", "3", "4", "5"]
 results = []
-KEYH = "X-Kratos-Webhook-Key"
+KEYH = "Authorization"
 PW = "Kauth-t6-pw-9f3!xQ"
 
 
@@ -244,7 +244,7 @@ if "2" in SECTIONS:
         "8KB value": [(KEYH, "A" * 8192)],
         "64KB value": [(KEYH, "A" * 65536)],
         "duplicate header, wrong then right": [(KEYH, "wrong"), (KEYH, KEY)],
-        "other header name": [("Authorization", KEY)],
+        "other header name": [("X-Kratos-Webhook-Key", KEY)],
         "other header name 2": [("X-Api-Key", KEY)],
     }
     for path in ["subjects/validate", "subjects", "subjects/activate"]:
@@ -328,7 +328,8 @@ if "3" in SECTIONS:
         else:
             check(f"3 forged/lookalike userId {f!r}: refused, no identity", (s, n), (400, 0),
               finding="accepted: a distinct login was created" if s == 200 else None)
-    check("3 victim row unchanged", login_row("b-victim"), "b-victim:true:b-victim-ext")
+    # R87: a staff-chosen externalId never becomes the Kratos identity link
+    check("3 victim row unchanged, no identity link from externalId", login_row("b-victim"), "b-victim:true:")
     check("3 user count with login like b-victim", sql("select count(*) from radar_user where login like 'b-victim%'"), "1")
     # user supplies an identity id: Kratos creates the id; nothing in traits can set it
     s, b, opA, _ = register("b-a@example.org", "t6-ongoing", "b-a")

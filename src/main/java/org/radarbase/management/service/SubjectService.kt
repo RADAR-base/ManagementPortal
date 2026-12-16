@@ -76,6 +76,7 @@ class SubjectService(
     suspend fun createSubject(
         subjectDto: SubjectDTO,
         activated: Boolean = true,
+        identity: String? = null,
     ): SubjectDTO? {
         val subject = subjectMapper.subjectDTOToSubject(subjectDto) ?: throw NullPointerException()
         // assign roles
@@ -96,8 +97,8 @@ class SubjectService(
         user.resetDate = ZonedDateTime.now()
         // default subject is activated.
         user.activated = activated
-        // default identity is externalId
-        user.identity = subject.externalId
+        // only the Kratos webhook links an identity (R87); staff-chosen externalIds never do
+        user.identity = identity
         // set if any devices are set as assigned
         subject.sources.forEach(
             Consumer { s: Source ->
@@ -117,17 +118,18 @@ class SubjectService(
     suspend fun createSubject(
         id: String,
         projectDto: ProjectDTO,
-        externalId: String,
+        identityId: String,
         attributes: Map<String, String> = HashMap()
     ): SubjectDTO? =
         createSubject(
             SubjectDTO().apply {
                 login = id
                 project = projectDto
-                this.externalId = externalId
+                this.externalId = identityId
                 this.attributes = attributes
             },
             activated = false,
+            identity = identityId,
         )
 
     private fun getSubjectGroup(

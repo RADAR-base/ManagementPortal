@@ -74,12 +74,10 @@ internal class OAuthClientsResourceIntTest(
         mockMvc.perform(get("/api/oauth-clients/pair").param("login", login).param("clientId", "pRMT"))
 
     @Test
-    fun participant_cannot_pair_self_when_project_does_not_accept_enrolment() {
-        for (status in ProjectStatus.values().filter { it != ProjectStatus.ONGOING }) {
+    fun participant_can_pair_self_in_every_project_status() {
+        for (status in ProjectStatus.values()) {
             val (login, mockMvc) = participant(status)
-            val before = metaTokenRepository.count()
-            pair(mockMvc, login).andExpect(status().isForbidden)
-            assertThat(metaTokenRepository.count()).isEqualTo(before)
+            pair(mockMvc, login).andExpect(status().isOk)
         }
     }
 

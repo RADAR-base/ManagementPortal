@@ -134,15 +134,8 @@ class User : AbstractEntity(), Serializable {
     }
 
     override fun toString(): String {
-        return ("User{"
-                + "login='" + login + '\''
-                + ", firstName='" + firstName + '\''
-                + ", lastName='" + lastName + '\''
-                + ", email='" + email + '\''
-                + ", activated='" + activated + '\''
-                + ", langKey='" + langKey + '\''
-                + ", activationKey='" + activationKey + '\''
-                + "}")
+        // ids only: names, emails and keys must not reach the logs (R88)
+        return "User{id=$id}"
     }
 
     companion object {

@@ -16,7 +16,17 @@ import org.radarbase.management.domain.enumeration.ProjectStatus
 import org.radarbase.management.repository.ProjectRepository
 import org.radarbase.management.repository.SubjectRepository
 import org.radarbase.management.repository.UserRepository
+import org.radarbase.management.service.KratosAdminClient
+import org.radarbase.management.security.KratosWebhookKeyFilter
 import org.radarbase.management.service.ProjectService
+import org.radarbase.management.service.dto.SubjectDTO
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.doThrow
+import org.mockito.kotlin.mock
+import org.springframework.http.HttpHeaders
+import java.util.concurrent.CopyOnWriteArrayList
 import org.radarbase.management.service.SubjectService
 import org.radarbase.management.service.UserService
 import org.radarbase.management.service.dto.ProjectDTO
@@ -62,12 +72,25 @@ internal class WebhookResourceIntTest(
     /** Identity that the stub Kratos `/sessions/whoami` reports for any cookie. */
     @Volatile private var sessionIdentityJson = "{}"
 
+    /** Kratos admin stub: identities it does not know, the ones deleted, and whether delete fails. */
+    private val unknownIdentities = CopyOnWriteArrayList<String>()
+    private val deletedIdentities = CopyOnWriteArrayList<String>()
+    @Volatile private var deleteFails = false
+
     private fun propertiesWithKey(key: String?) =
         properties.copy(identityServer = properties.identityServer.copy(webhookApiKey = key))
 
-    private fun resource(key: String? = KEY) = WebhookResource(
-        subjectService, projectService, userService, userRepository, objectMapper, propertiesWithKey(key),
-    )
+    private fun resource(users: UserService = userService) = WebhookResource(
+        subjectService, projectService, users, userRepository, objectMapper, propertiesWithKey(KEY),
+    ).also {
+        it.sessionService = SessionService("http://127.0.0.1:${kratos.address.port}")
+        it.kratosAdmin = KratosAdminClient("http://127.0.0.1:${kratos.address.port}")
+    }
+
+    private fun mockMvcFor(resource: WebhookResource) = MockMvcBuilders.standaloneSetup(resource)
+        .addFilter<org.springframework.test.web.servlet.setup.StandaloneMockMvcBuilder>(
+            KratosWebhookKeyFilter(KEY), KratosWebhookKeyFilter.URL_PATTERN)
+        .setControllerAdvice(exceptionTranslator).build()
 
     @BeforeEach
     fun setUp() {
@@ -86,11 +109,20 @@ internal class WebhookResourceIntTest(
                 exchange.sendResponseHeaders(200, body.size.toLong())
                 exchange.responseBody.use { it.write(body) }
             }
+            createContext("/admin/identities/") { exchange ->
+                val id = exchange.requestURI.path.substringAfterLast('/')
+                val code = when {
+                    exchange.requestMethod == "DELETE" && deleteFails -> 500
+                    exchange.requestMethod == "DELETE" -> { deletedIdentities += id; 204 }
+                    id in unknownIdentities -> 404
+                    else -> 200
+                }
+                exchange.sendResponseHeaders(code, -1)
+                exchange.close()
+            }
             start()
         }
-        val resource = resource()
-        resource.sessionService = SessionService("http://127.0.0.1:${kratos.address.port}")
-        mockMvc = MockMvcBuilders.standaloneSetup(resource).setControllerAdvice(exceptionTranslator).build()
+        mockMvc = mockMvcFor(resource())
     }
 
     @AfterEach
@@ -104,7 +136,7 @@ internal class WebhookResourceIntTest(
 
     private fun hook(path: String, body: String, key: String? = KEY) = perform(
         post("/api/webhook/kratos$path").contentType(MediaType.APPLICATION_JSON).content(body).apply {
-            if (key != null) header(WebhookResource.WEBHOOK_KEY_HEADER, key)
+            if (key != null) header(HttpHeaders.AUTHORIZATION, key)
         }
     )
 
@@ -221,7 +253,7 @@ internal class WebhookResourceIntTest(
         val ongoing = project(ProjectStatus.ONGOING)
         perform(
             post("/api/webhook/kratos/subjects").contentType(MediaType.APPLICATION_JSON)
-                .header(WebhookResource.WEBHOOK_KEY_HEADER, KEY)
+                .header(HttpHeaders.AUTHORIZATION, KEY)
                 .content(body("new-identity", ongoing, "new-login"))
         ).andExpect(status().isCreated)
         val subject = subjectService.findOneByIdentity("new-identity")!!
@@ -300,15 +332,136 @@ internal class WebhookResourceIntTest(
     }
 
     @Test
-    fun refuses_to_start_without_a_webhook_key() {
-        for (key in listOf(null, "", "   ")) {
-            assertThatThrownBy { resource(key) }
+    fun refuses_to_start_with_a_missing_placeholder_or_short_key() {
+        val bad = listOf(null, "", "   ", "x", "k".repeat(31), "change-me-kratos-webhook-key", "Change-Me-" + "k".repeat(40))
+        for (key in bad) {
+            assertThatThrownBy { KratosWebhookKeyFilter(key) }
                 .isInstanceOf(IllegalStateException::class.java)
                 .hasMessageContaining("managementportal.identityServer.webhookApiKey")
         }
+        KratosWebhookKeyFilter("k".repeat(32))
+    }
+
+    @Test
+    fun validate_rejects_login_with_surrounding_whitespace() {
+        val ongoing = project(ProjectStatus.ONGOING)
+        for (login in listOf("padded ", " padded", "padded\t")) {
+            hook("/subjects/validate", body(null, ongoing, login)).isKratosRefusal()
+        }
+    }
+
+    @Test
+    fun the_key_in_another_header_is_not_accepted() {
+        perform(post("/api/webhook/kratos/subjects/validate").contentType(MediaType.APPLICATION_JSON)
+            .header("X-Kratos-Webhook-Key", KEY).content(body(null, project(ProjectStatus.ONGOING), "x-login")))
+            .andExpect(status().isUnauthorized)
+    }
+
+    // ---- removed subjects stay deactivated (R86) ----
+
+    @Test
+    fun activate_does_nothing_for_a_removed_subject() {
+        existingSubject("gone-login", "gone-identity")
+        subjectRepository.save(subjectRepository.findOneWithEagerBySubjectLogin("gone-login")!!.apply { removed = true })
+        assertThat(userRepository.findOneByLogin("gone-login")!!.activated).isFalse()
+        sessionIdentityJson = identityJson("gone-identity", "radar", "gone-login")
+        TestTransaction.flagForCommit()
+        TestTransaction.end()
+        try {
+            hook("/subjects/activate", body("gone-identity", "radar", "gone-login")).andExpect(status().isOk)
+            assertThat(userRepository.findOneByLogin("gone-login")!!.activated).isFalse()
+        } finally {
+            TransactionTemplate(transactionManager).executeWithoutResult { subjectService.deleteSubject("gone-login") }
+        }
+    }
+
+    // ---- identity link (R87) ----
+
+    @Test
+    fun staff_created_subjects_have_no_identity_and_an_identity_links_one_user() {
+        val project = projectService.findOneByName(project(ProjectStatus.ONGOING))
+        val staff = runBlocking {
+            subjectService.createSubject(SubjectDTO().apply { login = "staff-made"; this.project = project; externalId = "some-kratos-id" })!!
+        }
+        assertThat(userRepository.findOneByLogin(staff.login!!)!!.identity).isNull()
+        existingSubject("linked-a", "dup-identity")
+        assertThatThrownBy {
+            existingSubject("linked-b", "dup-identity")
+            userRepository.flush()
+        }.isInstanceOf(Exception::class.java)
+    }
+
+    // ---- create compensates, is idempotent and checks Kratos (R89, R92) ----
+
+    @Test
+    fun create_for_an_identity_unknown_to_kratos_is_refused() {
+        unknownIdentities += "ghost-identity"
+        val before = subjectCount()
+        hook("/subjects", body("ghost-identity", project(ProjectStatus.ONGOING), "ghost-login")).isKratosRefusal()
+        assertThat(subjectCount()).isEqualTo(before)
+        assertThat(deletedIdentities).isEmpty()
+    }
+
+    /** The race: two identities got past validate with the same login; the second create must leave nothing behind. */
+    @Test
+    fun create_refused_after_validate_deletes_the_kratos_identity() {
+        val ongoing = project(ProjectStatus.ONGOING)
+        hook("/subjects", body("winner-identity", ongoing, "race-login")).andExpect(status().isCreated)
+        val before = subjectCount()
+        hook("/subjects", body("loser-identity", ongoing, "race-login")).isKratosRefusal()
+        assertThat(deletedIdentities).containsExactly("loser-identity")
+        assertThat(subjectCount()).isEqualTo(before)
+        assertThat(subjectService.findOneByIdentity("winner-identity")!!.user!!.login).isEqualTo("race-login")
+    }
+
+    @Test
+    fun create_refused_because_project_ended_deletes_the_kratos_identity() {
+        hook("/subjects", body("late-identity", project(ProjectStatus.ENDED), "late-login")).isKratosRefusal()
+        assertThat(deletedIdentities).containsExactly("late-identity")
+    }
+
+    @Test
+    fun create_failing_after_the_subject_exists_removes_subject_and_identity() {
+        existingSubject("probe-login", "probe-identity")
+        val probe = userService.getUserWithAuthoritiesByLogin("probe-login")
+        // the lookup after creation answers with the probe user, whose update then fails
+        val failing = mock<UserService> {
+            on { getUserWithAuthoritiesByLogin(any()) } doReturn probe
+            onBlocking { updateUser(any(), anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull()) } doThrow RuntimeException("kratos down")
+        }
+        val before = subjectCount()
+        val mvc = mockMvcFor(resource(failing))
+        val ongoing = project(ProjectStatus.ONGOING)
+        val result = mvc.perform(post("/api/webhook/kratos/subjects").contentType(MediaType.APPLICATION_JSON)
+            .header(HttpHeaders.AUTHORIZATION, KEY).content(body("fail-identity", ongoing, "fail-login")))
+        val mvcResult = result.andReturn()
+        (if (mvcResult.request.isAsyncStarted) mvc.perform(asyncDispatch(mvcResult)) else result).isKratosRefusal()
+        assertThat(deletedIdentities).containsExactly("fail-identity")
+        assertThat(userRepository.findOneByLogin("fail-login")).isNull()
+        assertThat(subjectCount()).isEqualTo(before)
+    }
+
+    @Test
+    fun create_is_idempotent_for_a_kratos_retry() {
+        val ongoing = project(ProjectStatus.ONGOING)
+        hook("/subjects", body("retry-identity", ongoing, "retry-login")).andExpect(status().isCreated)
+        val before = subjectCount()
+        hook("/subjects", body("retry-identity", ongoing, "Retry-Login")).andExpect(status().isCreated)
+        assertThat(subjectCount()).isEqualTo(before)
+        assertThat(deletedIdentities).isEmpty()
+    }
+
+    @Test
+    fun create_raises_when_the_identity_cannot_be_deleted() {
+        deleteFails = true
+        val result = mockMvc.perform(post("/api/webhook/kratos/subjects").contentType(MediaType.APPLICATION_JSON)
+            .header(HttpHeaders.AUTHORIZATION, KEY).content(body("stuck-identity", project(ProjectStatus.ENDED), "stuck-login")))
+        val mvcResult = result.andReturn()
+        val answer = if (mvcResult.request.isAsyncStarted) mockMvc.perform(asyncDispatch(mvcResult)) else result
+        answer.andExpect(status().is5xxServerError)
     }
 
     companion object {
-        private const val KEY = "test-webhook-key-0123456789"
+        private const val KEY = "test-webhook-key-0123456789-abcdefghij"
     }
 }

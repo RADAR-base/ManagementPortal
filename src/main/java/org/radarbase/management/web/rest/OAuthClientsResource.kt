@@ -4,7 +4,6 @@ import io.micrometer.core.annotation.Timed
 import org.radarbase.auth.authorization.EntityDetails
 import org.radarbase.auth.authorization.Permission
 import org.radarbase.management.config.annotations.AuthServerEnabled
-import org.radarbase.management.domain.acceptsEnrolment
 import org.radarbase.management.security.Constants
 import org.radarbase.management.security.NotAuthorizedException
 import org.radarbase.management.service.*
@@ -195,11 +194,7 @@ class OAuthClientsResource(
         authService.checkPermission(
             Permission.SUBJECT_UPDATE,
             { e: EntityDetails -> e.project(projectName).subject(login) })
-        // A participant pairing their own account is self-enrolment, open only while the project accepts
-        // enrolment (R45). Staff may pair subjects in any status.
-        if (subject.user?.login == currentUser.login && subject.activeProject?.acceptsEnrolment() != true) {
-            throw NotAuthorizedException("Not authorized for this request")
-        }
+        // pairing is not gated by project status (R84): participants in FOLLOW_UP and later still pair devices
         val cpi = metaTokenService.createMetaToken(subject, clientId, persistent!!)
         // generate audit event
         eventRepository.add(
