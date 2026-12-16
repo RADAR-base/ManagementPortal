@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -20,14 +21,19 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Any Keto failure: non-2xx, I/O, timeout or malformed response. Never to be read as "allowed". */
 class KetoException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
 private val DEFAULT_CLIENT: HttpClient by lazy {
+    val threads = AtomicInteger()
     HttpClient.newBuilder()
         .version(HttpClient.Version.HTTP_1_1)
         .connectTimeout(Duration.ofSeconds(1))
+        // bounded: the JDK default is an unbounded cached pool, which a stalled Keto grows without limit
+        .executor(Executors.newFixedThreadPool(8) { r -> Thread(r, "keto-http-${threads.incrementAndGet()}").apply { isDaemon = true } })
         .build()
 }
 
@@ -92,12 +98,31 @@ class KetoReadClient(
     private val base = baseUrl.trimEnd('/')
 
     /** True only when Keto answers with the JSON boolean `true`. */
-    suspend fun check(obj: KetoObject, permit: String, subjectId: String, maxDepth: Int = MAX_DEPTH): Boolean {
+    suspend fun check(obj: KetoObject, permit: String, subjectId: String, maxDepth: Int = MAX_DEPTH): Boolean =
+        check(obj, permit, maxDepth) { put("subject_id", subjectId) }
+
+    /**
+     * Whether [obj]`#`[relation] reaches [subjectSet] (e.g. a stored `Subject:s#project@Project:p`).
+     * A null [SubjectSet.relation] is sent as `""`, as tuples linking an object itself are written.
+     */
+    suspend fun check(obj: KetoObject, relation: String, subjectSet: SubjectSet, maxDepth: Int = MAX_DEPTH): Boolean =
+        check(obj, relation, maxDepth) {
+            put(
+                "subject_set",
+                buildJsonObject {
+                    put("namespace", subjectSet.namespace)
+                    put("object", subjectSet.id)
+                    put("relation", subjectSet.relation ?: "")
+                },
+            )
+        }
+
+    private suspend fun check(obj: KetoObject, relation: String, maxDepth: Int, subject: JsonObjectBuilder.() -> Unit): Boolean {
         val body = buildJsonObject {
             put("namespace", obj.namespace)
             put("object", obj.id)
-            put("relation", permit)
-            put("subject_id", subjectId)
+            put("relation", relation)
+            subject()
         }
         return httpClient.keto(
             "check", "POST", "$base/relation-tuples/check/openapi" + query("max-depth" to maxDepth.toString()), requestTimeout, body.toString(),

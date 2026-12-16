@@ -1,23 +1,55 @@
 package org.radarbase.auth.authorization
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import org.radarbase.auth.keto.KetoException
 import org.radarbase.auth.keto.KetoObject
 import org.radarbase.auth.keto.KetoReadClient
 import org.radarbase.auth.keto.Ns
+import org.radarbase.auth.keto.SubjectSet
 import org.radarbase.auth.token.RadarToken
 import org.slf4j.LoggerFactory
 
-/** The caller's Keto subject id: the MP login (`user_name` claim), else the token subject (spec 5.1). */
-fun RadarToken.ketoSubjectId(): String? = username ?: subject
+/** The caller's Keto subject id: the MP login (`user_name` claim), else the token subject (spec 5.1); blank counts as absent. */
+fun RadarToken.ketoSubjectId(): String? = username?.takeIf { it.isNotBlank() } ?: subject?.takeIf { it.isNotBlank() }
+
+/**
+ * A value for a key=value log line: email-shaped values are `<redacted>` (R23/R53); values that
+ * could forge keys or lines (space, `=`, quote, backslash, control or line-separator characters)
+ * are quoted and escaped.
+ */
+internal fun logValue(v: Any?): String {
+    val s = v?.toString() ?: return "null"
+    if ('@' in s) return "<redacted>"
+    fun unsafe(c: Char) = c.isISOControl() || c == ' ' || c == ' '
+    if (s.isNotEmpty() && s.none { it.isWhitespace() || it == '=' || it == '"' || it == '\\' || unsafe(it) }) return s
+    return buildString {
+        append('"')
+        s.forEach { c ->
+            when {
+                c == '"' || c == '\\' -> append('\\').append(c)
+                c == '\n' -> append("\\n")
+                c == '\r' -> append("\\r")
+                unsafe(c) -> append("\\u%04x".format(c.code))
+                else -> append(c)
+            }
+        }
+        append('"')
+    }
+}
 
 /** Maps radar-auth entity scopes to Keto objects (spec 5.1). */
 object KetoObjects {
     private val UUID = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
+    /** A source value that looks like a UUID is an MP source id (canonical lower case), anything else a source name. */
+    fun source(value: String): KetoObject =
+        if (UUID.matches(value)) KetoObject.sourceById(value.lowercase()) else KetoObject.sourceByName(value)
+
     /**
      * The Keto object for [scope] in [entity], or null when the entity does not name it (or the
      * scope has no Keto object). MEASUREMENT is checked as SOURCE; with no source, on the subject.
-     * A source that looks like a UUID is an MP source id, anything else a source name.
      */
     suspend fun forScope(entity: EntityDetails, scope: Permission.Entity, relations: EntityRelationService): KetoObject? =
         when (scope) {
@@ -25,8 +57,7 @@ object KetoObjects {
                 ?.let { KetoObject(Ns.ORGANIZATION, it) }
             Permission.Entity.PROJECT -> entity.project?.let { KetoObject(Ns.PROJECT, it) }
             Permission.Entity.SUBJECT -> entity.subject?.let { KetoObject(Ns.SUBJECT, it) }
-            Permission.Entity.SOURCE, Permission.Entity.MEASUREMENT -> entity.source
-                ?.let { if (UUID.matches(it)) KetoObject.sourceById(it) else KetoObject.sourceByName(it) }
+            Permission.Entity.SOURCE, Permission.Entity.MEASUREMENT -> entity.source?.let { source(it) }
                 ?: entity.subject?.let { KetoObject(Ns.SUBJECT, it) }
             Permission.Entity.USER -> entity.user?.let { KetoObject(Ns.USER, it) }
             else -> null
@@ -56,16 +87,51 @@ class KetoAuthorizationOracle(
             // 3. global roles first; a global entity stops here
             if (keto.check(KetoObject.PLATFORM, permission.name, caller)) return true
             val minimum = entity.minimumEntityOrNull() ?: return false
-            // 4. the minimum entity's object and the scope's object (if the entity reaches it); all must allow
+            // 4. the minimum entity's object and the scope's object (if the entity reaches it), plus
+            //    the named ancestry (R51); every check must allow
             val objects = listOf(minimum, entityScope).distinct()
                 .mapNotNull { KetoObjects.forScope(entity, it, relations) }
                 .distinct()
-            objects.isNotEmpty() && objects.all { keto.check(it, permission.name, caller) }
+            if (objects.isEmpty()) return false
+            val checks = objects.map { o -> suspend { keto.check(o, permission.name, caller) } } + ancestry(entity)
+            coroutineScope { checks.map { async { it() } }.awaitAll() }.all { it }
         } catch (ex: KetoException) {
             // 5. fail closed; KetoException messages carry no ids
-            logger.error("authz_keto_error permission={} scope={} caller={} error={}", permission.name, entityScope, caller, ex.message)
+            logger.error("authz_keto_error permission={} scope={} caller={} error={}", permission.name, entityScope, logValue(caller), logValue(ex.message))
             false
         }
+    }
+
+    /**
+     * R51: every ancestor the entity names must be the stored one. Keto follows stored ancestry,
+     * while a caller may act on the named one (e.g. move a subject into the named project).
+     */
+    private fun ancestry(entity: EntityDetails): List<suspend () -> Boolean> {
+        val organization = entity.organization
+        val project = entity.project
+        val subject = entity.subject
+        val source = entity.source
+        return listOfNotNull(
+            if (source != null && subject != null) {
+                suspend { keto.check(KetoObjects.source(source), "subject", SubjectSet(Ns.SUBJECT, subject)) }
+            } else {
+                null
+            },
+            if (subject != null && project != null) {
+                suspend {
+                    val s = KetoObject(Ns.SUBJECT, subject)
+                    val p = SubjectSet(Ns.PROJECT, project)
+                    keto.check(s, "project", p) || keto.check(s, "former_projects", p)
+                }
+            } else {
+                null
+            },
+            if (project != null && organization != null) {
+                suspend { keto.check(KetoObject(Ns.PROJECT, project), "organization", SubjectSet(Ns.ORGANIZATION, organization)) }
+            } else {
+                null
+            },
+        )
     }
 
     override fun hasScope(identity: RadarToken, permission: Permission) = tokenOracle.hasScope(identity, permission)

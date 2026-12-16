@@ -17,7 +17,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeAll
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.MethodOrderer
 import org.junit.jupiter.api.Order
 import org.junit.jupiter.api.TestMethodOrder
@@ -121,10 +120,12 @@ internal class KetoOracleRealServiceTest {
      */
     private fun shadowLoad(pausedRounds: Int): LoadResult {
         val own = startKeto()
+        var closeAfter: AutoCloseable? = null
         val pool = Executors.newFixedThreadPool(200)
         try {
             val primary = MPAuthorizationOracle(relations)
             val shadowOracle = ShadowAuthorizationOracle(primary, KetoAuthorizationOracle(KetoReadClient(own.readUrl), relations))
+            closeAfter = shadowOracle
             val token = staffToken("admA", AuthorityReference(RoleAuthority.PROJECT_ADMIN, "projA"))
             val entity = EntityDetails(project = "projA", subject = "partA")
             var allPrimary = true
@@ -138,7 +139,7 @@ internal class KetoOracleRealServiceTest {
                     }
                 },
             ).map { it.get() }.sorted().let { it[(it.size - 1) * 99 / 100] / 1_000_000.0 }
-            val scopeJob = shadowScopeJob()
+            val scopeJob = shadowScopeJob(shadowOracle)
             p99(primary)
             p99(shadowOracle)
             Thread.sleep(500)
@@ -193,6 +194,7 @@ internal class KetoOracleRealServiceTest {
             return r
         } finally {
             pool.shutdownNow()
+            closeAfter?.close()
             own.stop()
         }
     }
@@ -222,10 +224,13 @@ internal class KetoOracleRealServiceTest {
         assertTrue(r.sampler.maxThreads < r.sampler.startThreads + 300) { "threads grew: ${r.sampler.summary()}" }
         assertTrue(r.paused.median() < r.pausedPrimary.median() + 50) { "p99 shadow ${r.paused} vs primary ${r.pausedPrimary}" }
         assertTrue(r.healthy.median() < r.base.median() + 50) { "p99 shadow ${r.healthy} vs primary ${r.base}" }
+        // R52: at most maxInFlight (64) shadow checks are outstanding, so at most 64 stale ones reach Keto
+        assertTrue(r.flood <= 64) { "${r.flood} stale checks reached Keto after it recovered" }
     }
 
+    // T3-RS1, fixed by the R52 bulkhead; opt-in like the test above (10,000 calls through Docker's port forwarder)
     @Test
-    @Disabled("T3-RS1: unbounded shadow backlog while Keto stalls (threads, sockets, coroutines; stale checks replayed on recovery)")
+    @EnabledIfEnvironmentVariable(named = "RADAR_AUTH_LOAD_TESTS", matches = "1")
     @Order(Int.MAX_VALUE)
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
     fun stalled_shadow_checks_are_dropped_not_replayed() {
@@ -236,7 +241,7 @@ internal class KetoOracleRealServiceTest {
         assertTrue(r.sampler.maxThreads < r.sampler.startThreads + 300 && r.idle.threads < r.before.threads + 300) {
             "threads grew: ${r.sampler.summary()}, idle ${r.idle}"
         }
-        assertTrue(r.flood < 300) { "${r.flood} stale checks reached Keto after it recovered" }
+        assertTrue(r.flood <= 64) { "${r.flood} stale checks reached Keto after it recovered" }
     }
 
     // ---------- 3. Keto mode with Keto stalled or stopped ---------------------------------------
@@ -305,25 +310,26 @@ internal class KetoOracleRealServiceTest {
         }
         // trailing slash is accepted
         assertTrue(allowed(AuthorizationOracles.create(AuthorizationBackend.KETO, relations, keto.readUrl + "/"), staffToken("root"), Permission.ORGANIZATION_CREATE, EntityDetails.global))
-        // a malformed URL is accepted at startup, and then every check is denied
-        val malformed = AuthorizationOracles.create(AuthorizationBackend.KETO, relations, "not a url")
-        assertFalse(allowed(malformed, staffToken("root"), Permission.ORGANIZATION_CREATE, EntityDetails.global))
+        // a malformed URL fails at startup (T3-S4)
+        assertThrows<IllegalArgumentException> { AuthorizationOracles.create(AuthorizationBackend.KETO, relations, "not a url") }
     }
 
     // ---------- security: fail-open hunting ------------------------------------------------------
 
     @Test
-    fun user_token_whose_sub_equals_client_id_is_treated_as_client_credentials() = withCountingKeto { oracle, calls ->
+    fun user_token_whose_sub_equals_client_id_is_not_client_credentials() = withCountingKeto { oracle, calls ->
         // e.g. an MP user whose login equals an OAuth client id, logged in through that client
         val spoof = DataRadarToken(
             roles = emptySet(), scopes = Permission.scopes().toSet(), grantType = "authorization_code",
             subject = "ManagementPortalapp", username = "ManagementPortalapp", clientId = "ManagementPortalapp",
             expiresAt = Instant.now().plusSeconds(3600),
         )
-        assertTrue(spoof.isClientCredentials)
-        assertTrue(allowed(oracle, spoof, Permission.SUBJECT_DELETE, EntityDetails(project = "projB", subject = "partB")))
-        assertTrue(allowed(oracle, spoof, Permission.ORGANIZATION_DELETE, EntityDetails(organization = "orgA")))
-        assertEquals(0, calls.get(), "Keto never asked")
+        // T3-S1 / R60: the grant type decides; Keto is asked (and, with no tuples, denies)
+        assertFalse(spoof.isClientCredentials)
+        assertFalse(allowed(oracle, spoof, Permission.SUBJECT_DELETE, EntityDetails(project = "projB", subject = "partB")))
+        assertFalse(allowed(oracle, spoof, Permission.ORGANIZATION_DELETE, EntityDetails(organization = "orgA")))
+        assertTrue(calls.get() > 0, "Keto asked")
+        assertFalse(spoof.copy(grantType = null).isClientCredentials, "no grant type, but a username")
     }
 
     @Test
@@ -335,8 +341,8 @@ internal class KetoOracleRealServiceTest {
         assertFalse(allowed(oracle, base.copy(clientId = "c"), Permission.SUBJECT_READ, e), "no username, no sub, client id")
         assertFalse(allowed(oracle, base.copy(username = ""), Permission.SUBJECT_READ, e), "blank username")
         assertFalse(allowed(oracle, base.copy(subject = ""), Permission.SUBJECT_READ, e), "blank sub")
-        // username wins over sub: a blank username does not fall back to a privileged sub
-        assertFalse(allowed(oracle, base.copy(username = "", subject = "root"), Permission.SUBJECT_READ, e))
+        // a blank username counts as absent and falls back to sub (fix round 1, item 6)
+        assertTrue(allowed(oracle, base.copy(username = "", subject = "root"), Permission.SUBJECT_READ, e))
         assertFalse(allowed(oracle, staffToken("root").copy(scopes = emptySet()), Permission.SUBJECT_READ, e), "empty scopes")
         assertFalse(allowed(oracle, staffToken("root").copy(scopes = setOf("SUBJECT.UPDATE")), Permission.SUBJECT_READ, e), "other scope")
     }
@@ -405,8 +411,8 @@ internal class KetoOracleRealServiceTest {
         assertTrue(allowed(oracle, mallory, Permission.MEASUREMENT_CREATE, src("id:$victimSrc")))
         assertTrue(allowed(oracle, admB, Permission.SOURCE_UPDATE, src("id:$victimSrc")))
         assertFalse(allowed(oracle, partA, Permission.MEASUREMENT_CREATE, src("id:$victimSrc")))
-        // upper-case and braced UUIDs do not reach the source (fail closed, also for the owner)
-        assertFalse(allowed(oracle, partA, Permission.MEASUREMENT_CREATE, src(srcA.uppercase())))
+        // an upper-case UUID is canonicalised (fix round 1, item 5); braced and URN forms do not reach the source
+        assertTrue(allowed(oracle, partA, Permission.MEASUREMENT_CREATE, src(srcA.uppercase())))
         assertFalse(allowed(oracle, partA, Permission.MEASUREMENT_CREATE, src("{$srcA}")))
         assertFalse(allowed(oracle, partA, Permission.MEASUREMENT_CREATE, src("urn:uuid:$srcA")))
         assertFalse(allowed(oracle, partA, Permission.MEASUREMENT_CREATE, src("name:phone-A")))
@@ -419,7 +425,7 @@ internal class KetoOracleRealServiceTest {
     // ---------- security: logs ---------------------------------------------------------------------
 
     @Test
-    fun shadow_logs_carry_no_token_but_do_carry_logins_and_raw_names() {
+    fun shadow_logs_carry_no_token_no_emails_and_no_raw_names() {
         withLog(ShadowAuthorizationOracle::class.java) { log ->
             val shadow = ShadowAuthorizationOracle(MPAuthorizationOracle(relations), KetoAuthorizationOracle(KetoReadClient(keto.readUrl), relations))
             val jwt = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln"
@@ -429,8 +435,10 @@ internal class KetoOracleRealServiceTest {
             allowed(shadow, token, Permission.SUBJECT_UPDATE, EntityDetails(project = "projA", subject = forged))
             val line = log.await("authz_shadow_mismatch")
             assertFalse(jwt in line)
-            assertTrue("caller=admA@clinic.example.org" in line, "logins (here an email) are logged: $line")
-            assertTrue("\nauthz_shadow_mismatch" in line, "newlines in names are logged raw: $line")
+            // T3-S2 / R53: email-shaped logins are redacted; names are quoted and escaped
+            assertTrue("caller=<redacted>" in line && "@" !in line, line)
+            assertFalse('\n' in line, "no raw newline: $line")
+            assertTrue("subject=\"x\\nauthz_shadow_mismatch permission=PROJECT_DELETE caller=root primary=true shadow=false\"" in line, line)
         }
     }
 
@@ -489,10 +497,10 @@ internal class KetoOracleRealServiceTest {
         subject = login, username = null, clientId = "aRMT", expiresAt = Instant.now().plusSeconds(3600),
     )
 
-    /** The private process-wide shadow scope's Job, to count in-flight shadow coroutines. */
-    private fun shadowScopeJob(): Job {
+    /** The shadow oracle's private scope Job, to count in-flight shadow coroutines. */
+    private fun shadowScopeJob(oracle: ShadowAuthorizationOracle): Job {
         val field = ShadowAuthorizationOracle::class.java.getDeclaredField("scope").apply { isAccessible = true }
-        return (field.get(null) as CoroutineScope).coroutineContext[Job]!!
+        return (field.get(oracle) as CoroutineScope).coroutineContext[Job]!!
     }
 
     /** Lines in Keto's request log for check calls. */

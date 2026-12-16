@@ -11,7 +11,14 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.Timeout
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import org.radarbase.auth.keto.KetoContainer
+import org.radarbase.auth.keto.KetoObject
+import org.radarbase.auth.keto.Ns
+import org.radarbase.auth.keto.SubjectSet
+import org.slf4j.LoggerFactory
 import org.radarbase.auth.keto.KetoReadClient
 import org.radarbase.auth.keto.KetoTupleProjector
 import org.radarbase.auth.keto.KetoWriteClient
@@ -55,6 +62,7 @@ internal class KetoAuthorizationOracleTest {
             KetoTupleProjector.tuples(SubjectFacts("partA", setOf("projA"), "projA")) +
             KetoTupleProjector.tuples(SubjectFacts("partA2", setOf("projA"), "projA")) +
             KetoTupleProjector.tuples(SubjectFacts("partB", setOf("projB"), "projB")) +
+            KetoTupleProjector.tuples(SubjectFacts("partMoved", setOf("projA", "projB"), "projB")) +
             KetoTupleProjector.tuples(SourceFacts(srcA, "phone-A", "partA", "projA")) +
             KetoTupleProjector.tuples(UserFacts("orgAdmA", setOf("orgA"), emptySet())) +
             KetoTupleProjector.tuples(UserFacts("admA", emptySet(), setOf("projA"))) +
@@ -135,8 +143,91 @@ internal class KetoAuthorizationOracleTest {
 
     @Test
     fun keto_mode_denies_when_keto_errors() {
-        val dead = KetoAuthorizationOracle(KetoReadClient("http://127.0.0.1:1"), relations)
-        assertFalse(runBlocking { dead.hasPermission(staff("root"), Permission.PROJECT_READ, EntityDetails(project = "projA")) })
+        val logger = LoggerFactory.getLogger(KetoAuthorizationOracle::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().also { it.start(); logger.addAppender(it) }
+        try {
+            val dead = KetoAuthorizationOracle(KetoReadClient("http://127.0.0.1:1"), relations)
+            assertFalse(runBlocking { dead.hasPermission(staff("root"), Permission.PROJECT_READ, EntityDetails(project = "projA")) })
+            assertTrue(appender.list.any { "authz_keto_error" in it.formattedMessage && "caller=root" in it.formattedMessage })
+        } finally {
+            logger.detachAppender(appender)
+        }
+    }
+
+    // ---------- R51: named ancestors must be the stored ones ----------------------------------
+
+    @Test
+    fun relation_check_against_subject_set() = runBlocking {
+        val client = KetoReadClient(keto.readUrl)
+        assertTrue(client.check(KetoObject(Ns.SUBJECT, "partA"), "project", SubjectSet(Ns.PROJECT, "projA")))
+        assertFalse(client.check(KetoObject(Ns.SUBJECT, "partA"), "project", SubjectSet(Ns.PROJECT, "projB")))
+    }
+
+    @Test
+    fun ancestry_mismatched_project_denies() {
+        // a projA-only admin cannot name projB to move partA there
+        assertFalse(allowed(staff("admA"), Permission.SUBJECT_UPDATE, EntityDetails(project = "projB", subject = "partA")))
+        assertTrue(allowed(staff("admA"), Permission.SUBJECT_UPDATE, EntityDetails(project = "projA", subject = "partA")), "consistent")
+    }
+
+    @Test
+    fun ancestry_former_project_allows_reads_only() {
+        assertTrue(allowed(staff("admA"), Permission.SUBJECT_READ, EntityDetails(project = "projA", subject = "partMoved")))
+        assertFalse(allowed(staff("admA"), Permission.SUBJECT_UPDATE, EntityDetails(project = "projA", subject = "partMoved")))
+        assertTrue(allowed(staff("admB"), Permission.SUBJECT_UPDATE, EntityDetails(project = "projB", subject = "partMoved")))
+    }
+
+    @Test
+    fun ancestry_source_under_wrong_subject_denies() {
+        assertTrue(allowed(staff("admA"), Permission.SOURCE_UPDATE, EntityDetails(project = "projA", subject = "partA", source = srcA)), "consistent")
+        assertFalse(allowed(staff("admA"), Permission.SOURCE_UPDATE, EntityDetails(project = "projA", subject = "partA2", source = srcA)))
+        assertFalse(allowed(staff("admA"), Permission.SOURCE_UPDATE, EntityDetails(project = "projA", subject = "partA2", source = "phone-A")))
+    }
+
+    @Test
+    fun ancestry_org_not_owning_project_denies() {
+        assertTrue(allowed(staff("admA"), Permission.PROJECT_READ, EntityDetails(organization = "orgA", project = "projA")), "consistent")
+        assertFalse(allowed(staff("admA"), Permission.PROJECT_READ, EntityDetails(organization = "orgB", project = "projA")))
+    }
+
+    @Test
+    fun ancestry_check_error_denies() = withStubKeto({ body -> if ("subject_set" in body) null else "Platform" !in body }) { oracle, _ ->
+        assertFalse(runBlocking { oracle.hasPermission(staff("admA"), Permission.SUBJECT_READ, EntityDetails(project = "projA", subject = "partA")) })
+    }
+
+    @Test
+    fun scope_and_minimum_on_one_object_check_once() = withStubKeto({ body -> "Platform" !in body }) { oracle, calls ->
+        assertTrue(runBlocking { oracle.hasPermission(staff("admA"), Permission.SUBJECT_READ, EntityDetails(subject = "partA")) })
+        assertEquals(2, calls.get(), "Platform + Subject")
+    }
+
+    @Test
+    fun upper_case_source_id_is_canonicalised() {
+        assertTrue(allowed(participant("partA"), Permission.MEASUREMENT_CREATE, EntityDetails(project = "projA", subject = "partA", source = srcA.uppercase())))
+    }
+
+    // ---------- R60: client credentials ---------------------------------------------------------
+
+    @Test
+    fun user_token_with_sub_equal_to_client_id_goes_to_keto() = withAllowAllKeto { stub, calls ->
+        val spoof = token(subject = "ManagementPortalapp", username = "ManagementPortalapp").copy(clientId = "ManagementPortalapp", grantType = null)
+        assertFalse(spoof.isClientCredentials)
+        assertFalse(spoof.copy(grantType = "authorization_code").isClientCredentials)
+        runBlocking { stub.hasPermission(spoof, Permission.SUBJECT_DELETE, EntityDetails(project = "projB", subject = "partB")) }
+        assertTrue(calls.get() > 0, "Keto asked")
+        // token mode: no roles, so denied as before for this user
+        assertFalse(runBlocking { MPAuthorizationOracle(relations).hasPermission(spoof, Permission.SUBJECT_DELETE, EntityDetails(project = "projB", subject = "partB")) })
+        // a real service token: no grant type claim, sub = client_id, no username
+        val service = spoof.copy(username = null)
+        assertTrue(service.isClientCredentials)
+        assertTrue(service.copy(username = " ").isClientCredentials)
+        assertTrue(spoof.copy(grantType = "client_credentials").isClientCredentials)
+    }
+
+    @Test
+    fun blank_username_falls_back_to_sub() {
+        assertEquals("partA", token(subject = "partA", username = " ").ketoSubjectId())
+        assertEquals(null, token(subject = " ", username = "").ketoSubjectId())
     }
 
     private fun allowed(
@@ -160,13 +251,17 @@ internal class KetoAuthorizationOracleTest {
     )
 
     /** A stand-in Keto that allows everything and counts calls. */
-    private fun withAllowAllKeto(block: (KetoAuthorizationOracle, AtomicInteger) -> Unit) {
+    private fun withAllowAllKeto(block: (KetoAuthorizationOracle, AtomicInteger) -> Unit) = withStubKeto({ true }, block)
+
+    /** A stand-in Keto answering each check body with [answer] (null = HTTP 500), counting calls. */
+    private fun withStubKeto(answer: (String) -> Boolean?, block: (KetoAuthorizationOracle, AtomicInteger) -> Unit) {
         val calls = AtomicInteger()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/") { ex ->
                 calls.incrementAndGet()
-                val body = """{"allowed":true}""".toByteArray()
-                ex.sendResponseHeaders(200, body.size.toLong())
+                val allowed = answer(ex.requestBody.readBytes().decodeToString())
+                val body = """{"allowed":$allowed}""".toByteArray()
+                ex.sendResponseHeaders(if (allowed == null) 500 else 200, body.size.toLong())
                 ex.responseBody.use { it.write(body) }
             }
             start()

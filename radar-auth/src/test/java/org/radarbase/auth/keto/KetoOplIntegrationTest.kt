@@ -131,7 +131,7 @@ internal class KetoOplIntegrationTest {
      * Task 3: the real [KetoAuthorizationOracle] (steps 1-5, its own object mapping and UUID-shape
      * rule) against [MPAuthorizationOracle] for every caller x permission x probe. Disagreements
      * must match expected-differences.txt, and every decision must equal this test's step 3-4
-     * reference ([ketoObjects] + raw checks). Keto answers through a memoising pass-through, so each
+     * reference ([ketoObjects] + raw checks, plus the R51 [ancestry] checks). Keto answers through a memoising pass-through, so each
      * distinct check reaches the real Keto once.
      */
     private fun oracleMatrix(w: World, label: String) {
@@ -161,7 +161,7 @@ internal class KetoOplIntegrationTest {
                                     val k = keto.hasPermission(token, p, pr.entity.copy(), scope)
                                     val checks = ketoObjects(w, pr.entity.copy(), scope)
                                     val ref = client.check(KetoObject.PLATFORM, p.name, c.login) ||
-                                        (checks != null && checks.all { client.check(it, p.name, c.login) })
+                                        (checks != null && checks.all { client.check(it, p.name, c.login) } && ancestry(w, client, pr.entity))
                                     Out(Row(c.key, p, pr.label, o, k), ref)
                                 }
                             }
@@ -190,6 +190,26 @@ internal class KetoOplIntegrationTest {
                     unexpected.take(5).joinToString { "${it.caller} ${it.permission.name} ${it.probe} oracle=${it.oracle} keto=${it.keto}" }
             }
         }
+    }
+
+    /** R51 reference: each ancestor the entity names is the stored one (source -> subject -> project, current or former -> organization). */
+    private suspend fun ancestry(w: World, client: KetoReadClient, e: EntityDetails): Boolean {
+        val source = e.source
+        val subject = e.subject
+        val project = e.project
+        val organization = e.organization
+        if (source != null && subject != null) {
+            val src = if (source in w.sourceIds) KetoObject.sourceById(source) else KetoObject.sourceByName(source)
+            if (!client.check(src, "subject", SubjectSet(Ns.SUBJECT, subject))) return false
+        }
+        if (subject != null && project != null) {
+            val s = KetoObject(Ns.SUBJECT, subject)
+            if (!client.check(s, "project", SubjectSet(Ns.PROJECT, project)) && !client.check(s, "former_projects", SubjectSet(Ns.PROJECT, project))) return false
+        }
+        if (project != null && organization != null) {
+            if (!client.check(KetoObject(Ns.PROJECT, project), "organization", SubjectSet(Ns.ORGANIZATION, organization))) return false
+        }
+        return true
     }
 
     /** Forwards to Keto and memoises each distinct request (URL + body). */
