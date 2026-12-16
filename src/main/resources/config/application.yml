@@ -121,6 +121,13 @@ managementportal:
     requireAal2: false
   siteSettings:
     hiddenSubjectFields: [ ]
+  authorization:
+    # token (default): token roles decide. shadow: token roles decide, Keto is compared and differences are
+    # logged. keto: Keto decides. shadow and keto need keto.readUrl, else startup fails.
+    backend: token
+    # keto:
+    #   readUrl: http://keto-read:4466
+    #   writeUrl: http://keto-write:4467
 
 # ===================================================================
 # JHipster specific properties

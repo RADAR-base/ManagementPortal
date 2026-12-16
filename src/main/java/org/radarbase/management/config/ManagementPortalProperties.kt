@@ -82,7 +82,13 @@ data class ManagementPortalProperties @ConstructorBinding constructor(
         val hiddenSubjectFields: List<String>,
     )
 
+    /**
+     * [backend] selects where permission decisions come from: `token` (default, token roles), `shadow`
+     * (token roles decide, Keto is compared and differences logged) or `keto` (Keto decides). `shadow` and
+     * `keto` need [Keto.readUrl].
+     */
     data class Authorization @ConstructorBinding constructor(
+        val backend: String = "token",
         val keto: Keto = Keto(),
     )
 
