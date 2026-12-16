@@ -63,6 +63,9 @@ class AuthService(
         }
     }
 
+    /** Whether the caller is the user with [login] (the caller's Keto subject id: user_name, else sub). */
+    fun isCurrentUser(login: String?): Boolean = login != null && token?.ketoSubjectId() == login
+
     /**
      * Returns the referents this token has access to for a given permission.
      */

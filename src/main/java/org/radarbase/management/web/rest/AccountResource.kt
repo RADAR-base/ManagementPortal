@@ -139,8 +139,8 @@ class AccountResource(
         @RequestBody @Valid userDto: UserDTO,
         authentication: Authentication
     ): ResponseEntity<Void> {
-        authService.checkPermission(Permission.USER_UPDATE, { e: EntityDetails ->
-            e.user(userDto.login) })
+        // the update applies to the caller's own user, so that is what is authorized (not the body's login)
+        authService.checkPermission(Permission.USER_UPDATE, { e: EntityDetails -> e.user(authentication.name) })
         userService.updateUser(
             authentication.name, userDto.firstName,
             userDto.lastName, userDto.email, userDto.langKey
