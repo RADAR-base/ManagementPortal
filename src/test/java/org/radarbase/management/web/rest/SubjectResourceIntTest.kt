@@ -79,6 +79,26 @@ internal class SubjectResourceIntTest(
     @Test
     @Transactional
     @Throws(Exception::class)
+    fun createSubjectWithMismatchedProjectIdAndNameIsRefused() {
+      runBlocking {
+        val before = subjectRepository.findAll().size
+        val subjectDto: SubjectDTO = SubjectServiceTest.createEntityDTO()
+        subjectDto.project!!.projectName = "radar" // id 1
+        subjectDto.project!!.id = 2L // another existing project
+        // suspend controller: the response is produced by the async dispatch
+        val started = restSubjectMockMvc.perform(
+            MockMvcRequestBuilders.post("/api/subjects").contentType(TestUtil.APPLICATION_JSON_UTF8)
+                .content(TestUtil.convertObjectToJsonBytes(subjectDto))
+        ).andExpect(MockMvcResultMatchers.request().asyncStarted()).andReturn()
+        restSubjectMockMvc.perform(MockMvcRequestBuilders.asyncDispatch(started))
+            .andExpect(MockMvcResultMatchers.status().isBadRequest())
+        Assertions.assertThat(subjectRepository.findAll()).hasSize(before)
+      }
+    }
+
+    @Test
+    @Transactional
+    @Throws(Exception::class)
     fun createSubject() = runBlocking {
         val databaseSizeBeforeCreate = subjectRepository.findAll().size
 

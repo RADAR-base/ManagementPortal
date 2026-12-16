@@ -1,13 +1,13 @@
 {
     "managementPortalApp": {
         "ProjectStatus" : {
-            "undefined": "",
-            "null": "",
+            "undefined": "LOPEND",
+            "null": "LOPEND",
             "PLANNING": "PLANNING",
-            "ONGOING": "ONGOING",
-            "FOLLOW_UP": "Follow-up",
-            "ENDED": "ENDED",
-            "ARCHIVED": "Gearchiveerd"
+            "ONGOING": "LOPEND",
+            "FOLLOW_UP": "FOLLOW-UP",
+            "ENDED": "AFGEROND",
+            "ARCHIVED": "GEARCHIVEERD"
         }
     }
 }

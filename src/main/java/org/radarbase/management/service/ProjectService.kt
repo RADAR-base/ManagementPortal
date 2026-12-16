@@ -40,8 +40,10 @@ class ProjectService(
      */
     fun save(projectDto: ProjectDTO): ProjectDTO {
         log.debug("Request to save Project : {}", projectDto)
-        if (projectDto.id == null && projectDto.projectStatus == null) {
-            projectDto.projectStatus = ProjectStatus.ONGOING
+        if (projectDto.projectStatus == null) {
+            // create defaults to ONGOING; an update that omits the status keeps the stored one
+            projectDto.projectStatus = projectDto.id?.let { projectRepository.findById(it).orElse(null) }
+                ?.projectStatus ?: ProjectStatus.ONGOING
         }
         var project: Project? = projectMapper.projectDTOToProject(projectDto)
         project = project?.let { projectRepository.save(it) }

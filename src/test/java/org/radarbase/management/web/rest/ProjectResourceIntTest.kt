@@ -342,6 +342,19 @@ internal class ProjectResourceIntTest(
     @Test
     @Transactional
     @Throws(Exception::class)
+    fun unknownProjectStatusIsBadRequest() {
+        val json = String(TestUtil.convertObjectToJsonBytes(projectMapper.projectToProjectDTO(project)!!))
+            .replace(Regex("\"projectStatus\":\"[A-Z_]+\""), "\"projectStatus\":\"BOGUS\"")
+        restProjectMockMvc.perform(
+            MockMvcRequestBuilders.post("/api/projects")
+                .contentType(TestUtil.APPLICATION_JSON_UTF8)
+                .content(json)
+        ).andExpect(MockMvcResultMatchers.status().isBadRequest())
+    }
+
+    @Test
+    @Transactional
+    @Throws(Exception::class)
     fun updateNonExistingProject() {
         val databaseSizeBeforeUpdate = projectRepository.findAll().size
 

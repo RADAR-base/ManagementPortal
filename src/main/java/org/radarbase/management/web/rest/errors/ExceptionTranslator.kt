@@ -7,6 +7,7 @@ import org.springframework.core.annotation.AnnotationUtils
 import org.springframework.dao.ConcurrencyFailureException
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
+import org.springframework.http.converter.HttpMessageNotReadableException
 import org.springframework.security.access.AccessDeniedException
 import org.springframework.security.oauth2.provider.NoSuchClientException
 import org.springframework.transaction.TransactionSystemException
@@ -97,6 +98,18 @@ class ExceptionTranslator {
         ex: InvalidStateException
     ): ResponseEntity<RadarWebApplicationExceptionVM?> {
         return processRadarWebApplicationException(ex)
+    }
+
+    /** An unreadable request body, e.g. an unknown enum value such as projectStatus, is a client error. */
+    @ExceptionHandler(HttpMessageNotReadableException::class)
+    fun processUnreadableBody(ex: HttpMessageNotReadableException): ResponseEntity<ErrorVM> {
+        logger.debug("Unreadable request body", ex)
+        return ResponseEntity.badRequest().body(
+            ErrorVM(
+                ErrorConstants.ERR_VALIDATION,
+                "The request body could not be read; check the field values, for example an unknown enum value"
+            )
+        )
     }
 
     @ExceptionHandler(RequestGoneException::class)

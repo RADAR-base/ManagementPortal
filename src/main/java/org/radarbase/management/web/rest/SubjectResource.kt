@@ -113,16 +113,34 @@ class SubjectResource(
     }
 
 
+    /**
+     * Resolves the project the request refers to from the database, by id if present, otherwise
+     * by name. The DTO is rewritten to the resolved id and name, so the permission check and the
+     * project the subject is bound to always refer to the same project.
+     */
     private fun getProjectName(subjectDto: SubjectDTO): String {
-        // not ideal, because only name is needed. however, id is checked to verify the project is in the database
-        // this does prevent calls to the database?
-        if (subjectDto.project == null || subjectDto.project!!.id == null || subjectDto.project!!.projectName == null) {
+        val projectDto = subjectDto.project
+        if (projectDto == null || (projectDto.id == null && projectDto.projectName == null)) {
             throw BadRequestException(
                 "A subject should be assigned to a project", EntityName.SUBJECT,
                 "projectrequired"
             )
         }
-        return subjectDto.project!!.projectName!!
+        val byId = projectDto.id?.let { projectRepository.findOneWithEagerRelationships(it) }
+        val byName = projectDto.projectName?.let { projectRepository.findOneWithEagerRelationshipsByName(it) }
+        if ((projectDto.id != null && byId == null) ||
+            (projectDto.projectName != null && byName == null) ||
+            (byId != null && byName != null && byId.id != byName.id)
+        ) {
+            throw BadRequestException(
+                "The project id and name do not refer to the same existing project",
+                EntityName.SUBJECT, "projectmismatch"
+            )
+        }
+        val project = byId ?: byName!!
+        projectDto.id = project.id
+        projectDto.projectName = project.projectName
+        return project.projectName!!
     }
 
     /**
