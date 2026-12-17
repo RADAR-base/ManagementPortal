@@ -63,6 +63,10 @@ class AuthService(
         }
     }
 
+    /** Whether [login] is the caller's own login. */
+    fun isCurrentUser(login: String?): Boolean =
+        login != null && (token?.username ?: token?.subject) == login
+
     /**
      * Returns the referents this token has access to for a given permission.
      */
