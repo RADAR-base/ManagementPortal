@@ -139,7 +139,12 @@ class MPAuthorizationOracle(
             else -> false
         }
         Permission.Entity.ORGANIZATION -> when (role.scope) {
-            RoleAuthority.Scope.PROJECT -> referent == entity.project || entity.organizationContainsProject(referent!!)
+            // a project role never writes users or roles at organization level;
+            // reads stay allowed so project admins can still see their organization
+            RoleAuthority.Scope.PROJECT -> referent == entity.project ||
+                    ((permission.entity == Permission.Entity.ORGANIZATION ||
+                            permission.operation == Permission.Operation.READ) &&
+                            entity.organizationContainsProject(referent!!))
             RoleAuthority.Scope.ORGANIZATION -> entity.findOrganization() == referent
             else -> false
         }

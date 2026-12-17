@@ -44,6 +44,7 @@ object OAuthHelper {
     const val ISS = "RADAR"
     const val JTI = "some-jwt-id"
     private var verifiers: List<TokenVerifierLoader>? = null
+    private var ecAlgorithm: Algorithm? = null
 
     init {
         try {
@@ -61,6 +62,15 @@ object OAuthHelper {
     fun bearerToken(): RequestPostProcessor {
         return RequestPostProcessor { mockRequest: MockHttpServletRequest ->
             mockRequest.addHeader("Authorization", "Bearer " + validEcToken)
+            mockRequest
+        }
+    }
+
+    /** A valid bearer token for [user] holding [roles] (e.g. `"project:ROLE_PARTICIPANT"`). */
+    fun bearerToken(user: String, vararg roles: String): RequestPostProcessor {
+        val token = createValidToken(ecAlgorithm!!, user, arrayOf(*roles))
+        return RequestPostProcessor { mockRequest: MockHttpServletRequest ->
+            mockRequest.addHeader("Authorization", "Bearer $token")
             mockRequest
         }
     }
@@ -97,6 +107,7 @@ object OAuthHelper {
                 val cert = ks.getCertificate(TEST_SIGNKEY_ALIAS)
                 val publicKey = cert.publicKey as ECPublicKey
                 val ecdsa = Algorithm.ECDSA256(publicKey, privateKey)
+                ecAlgorithm = ecdsa
                 validEcToken = createValidToken(ecdsa)
 
                 // also get an RSA keypair to test accepting multiple keys
@@ -123,11 +134,9 @@ object OAuthHelper {
      *
      * @return an initialized JwtAuthenticationFilter
      */
-    fun createAuthenticationFilter(): JwtAuthenticationFilter {
+    fun createAuthenticationFilter(user: User = createAdminUser()): JwtAuthenticationFilter {
         val userRepository = Mockito.mock(UserRepository::class.java)
-        Mockito.`when`(userRepository.findOneByLogin(ArgumentMatchers.anyString())).thenReturn(
-            createAdminUser()
-        )
+        Mockito.`when`(userRepository.findOneByLogin(ArgumentMatchers.anyString())).thenReturn(user)
         val authenticationManager = Mockito.mock(AuthenticationManager::class.java)
         Mockito.`when`(authenticationManager.authenticate(ArgumentMatchers.any())).thenAnswer { invocation ->
             invocation.getArgument<Authentication>(0)
@@ -151,7 +160,7 @@ object OAuthHelper {
         return TokenValidator(verifiers)
     }
 
-    private fun createAdminUser(): User {
+    fun createAdminUser(): User {
         val user = User()
         user.id = 1L
         user.setLogin("admin")
@@ -160,7 +169,7 @@ object OAuthHelper {
         return user
     }
 
-    private fun createValidToken(algorithm: Algorithm): String {
+    private fun createValidToken(algorithm: Algorithm, user: String = USER, roles: Array<String> = ROLES): String {
         val exp = Instant.now().plusSeconds((30 * 60).toLong())
         val iat = Instant.now()
         return JWT.create()
@@ -168,13 +177,13 @@ object OAuthHelper {
             .withIssuedAt(Date.from(iat))
             .withExpiresAt(Date.from(exp))
             .withAudience("res_ManagementPortal")
-            .withSubject(USER)
+            .withSubject(user)
             .withArrayClaim("scope", SCOPES)
-            .withArrayClaim("authorities", AUTHORITIES)
-            .withArrayClaim("roles", ROLES)
+            .withArrayClaim("authorities", if (user == USER) AUTHORITIES else roles.map { it.substringAfter(':') }.toTypedArray())
+            .withArrayClaim("roles", roles)
             .withArrayClaim("sources", SOURCES)
             .withClaim("client_id", CLIENT)
-            .withClaim("user_name", USER)
+            .withClaim("user_name", user)
             .withClaim("jti", JTI)
             .withClaim("grant_type", "password")
             .sign(algorithm)

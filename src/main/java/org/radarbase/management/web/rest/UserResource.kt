@@ -12,6 +12,7 @@ import org.radarbase.management.security.Constants
 import org.radarbase.management.security.NotAuthorizedException
 import org.radarbase.management.service.AuthService
 import org.radarbase.management.service.ResourceUriService
+import org.radarbase.management.service.UserScopeChecker
 import org.radarbase.management.service.UserService
 import org.radarbase.management.service.dto.RoleDTO
 import org.radarbase.management.service.dto.UserDTO
@@ -76,7 +77,8 @@ class UserResource(
     @Autowired private val userService: UserService,
     @Autowired private val subjectRepository: SubjectRepository,
     @Autowired private val managementPortalProperties: ManagementPortalProperties,
-    @Autowired private val authService: AuthService
+    @Autowired private val authService: AuthService,
+    @Autowired private val userScopeChecker: UserScopeChecker,
 ) {
 
     /**
@@ -142,7 +144,7 @@ class UserResource(
     @Throws(NotAuthorizedException::class)
     suspend fun updateUser(@RequestBody managedUserVm: ManagedUserVM): ResponseEntity<UserDTO> {
         log.debug("REST request to update User : {}", managedUserVm)
-        authService.checkPermission(Permission.USER_UPDATE, { e: EntityDetails -> e.user(managedUserVm.login) })
+        userScopeChecker.checkUpdate(Permission.USER_UPDATE, managedUserVm.id, managedUserVm.roles)
         var existingUser = managedUserVm.email?.let { userRepository.findOneByEmail(it) }
         if (existingUser != null && existingUser.id != managedUserVm.id) {
             throw BadRequestException("Email already in use", EntityName.USER, "emailexists")
@@ -212,7 +214,7 @@ class UserResource(
     )
     fun getUser(@PathVariable login: String): ResponseEntity<UserDTO> {
         log.debug("REST request to get User : {}", login)
-        authService.checkPermission(Permission.USER_READ, { e: EntityDetails -> e.user(login) })
+        userScopeChecker.checkTarget(Permission.USER_READ, login)
         return ResponseUtil.wrapOrNotFound(
             Optional.ofNullable(userService.getUserDtoWithAuthoritiesByLogin(login))
         )
@@ -231,7 +233,7 @@ class UserResource(
     )
     suspend fun deleteUser(@PathVariable login: String): ResponseEntity<Void> {
         log.debug("REST request to delete User: {}", login)
-        authService.checkPermission(Permission.USER_DELETE, { e: EntityDetails -> e.user(login) })
+        userScopeChecker.checkTarget(Permission.USER_DELETE, login)
         userService.deleteUser(login)
         return ResponseEntity.ok().headers(HeaderUtil.createAlert("userManagement.deleted", login)).build()
     }
@@ -249,7 +251,7 @@ class UserResource(
     )
     fun getUserRoles(@PathVariable login: String): ResponseEntity<Set<RoleDTO>> {
         log.debug("REST request to read User roles: {}", login)
-        authService.checkPermission(Permission.ROLE_READ, { e: EntityDetails -> e.user(login) })
+        userScopeChecker.checkTarget(Permission.ROLE_READ, login)
         return ResponseUtil.wrapOrNotFound(
             Optional.ofNullable(userService.getUserDtoWithAuthoritiesByLogin(login).let { obj: UserDTO? -> obj?.roles })
         )
@@ -270,6 +272,7 @@ class UserResource(
         @PathVariable login: String?, @RequestBody roleDtos: Set<RoleDTO>?
     ): ResponseEntity<Void> {
         log.debug("REST request to update User roles: {} to {}", login, roleDtos)
+        userScopeChecker.checkUpdateByLogin(Permission.USER_UPDATE, login, roleDtos)
         authService.checkPermission(Permission.ROLE_UPDATE, { e: EntityDetails -> e.user(login) })
         userService.updateRoles(login!!, roleDtos)
         return ResponseEntity.noContent().build()
