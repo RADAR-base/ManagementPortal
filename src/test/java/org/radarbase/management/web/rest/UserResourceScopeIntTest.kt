@@ -8,6 +8,7 @@ import org.radarbase.auth.authentication.OAuthHelper
 import org.radarbase.auth.authorization.RoleAuthority
 import org.radarbase.management.ManagementPortalTestApp
 import org.radarbase.management.domain.Authority
+import org.radarbase.management.domain.Organization
 import org.radarbase.management.domain.Project
 import org.radarbase.management.domain.Role
 import org.radarbase.management.domain.User
@@ -235,5 +236,41 @@ internal class UserResourceScopeIntTest(
         create(mvc, vm("scope-gen2", roleDto(null))).andExpect(status().isBadRequest)
         val unknown = RoleDTO().also { it.authorityName = "ROLE_PROJECT_ADMIN"; it.projectId = 987654L }
         create(mvc, vm("scope-gen3", unknown)).andExpect(status().isForbidden)
+    }
+
+    private fun orgCallerMvc(login: String, org: Organization): MockMvc {
+        val caller = User()
+        caller.id = 99L
+        caller.setLogin(login)
+        caller.activated = true
+        caller.roles = mutableSetOf(Role(Authority("ROLE_ORGANIZATION_ADMIN")).also { r -> r.organization = org })
+        val filter = OAuthHelper.createAuthenticationFilter(caller)
+        filter.init(MockFilterConfig())
+        return MockMvcBuilders.standaloneSetup(userResource).setCustomArgumentResolvers(pageableArgumentResolver)
+            .setControllerAdvice(exceptionTranslator).setMessageConverters(jacksonMessageConverter)
+            .addFilter<StandaloneMockMvcBuilder>(filter)
+            .defaultRequest<StandaloneMockMvcBuilder>(get("/").with(OAuthHelper.bearerToken(login, "${org.name}:ROLE_ORGANIZATION_ADMIN")))
+            .build()
+    }
+
+    private fun orgAdminDto(org: Organization) = RoleDTO().also {
+        it.authorityName = RoleAuthority.ORGANIZATION_ADMIN.authority
+        it.organizationId = org.id
+    }
+
+    @Test
+    @Transactional
+    fun project_admin_cannot_create_or_grant_organization_admin_but_organization_admin_can() {
+        val org = a.organization!!
+        val pa = callerMvc("pa-a", a)
+        create(pa, vm("scope-org-new", orgAdminDto(org))).andExpect(status().isForbidden)
+        assertThat(userRepository.findOneByLogin("scope-org-new")).isNull()
+        savedUser("scope-org-target", adminOf(a))
+        putRoles(pa, "scope-org-target", roleDto(a), orgAdminDto(org)).andExpect(status().isForbidden)
+        assertThat(userRepository.findOneWithRolesByLogin("scope-org-target")!!.roles.map { it.authority?.name })
+            .containsExactly("ROLE_PROJECT_ADMIN")
+
+        val oa = orgCallerMvc("oa-a", org)
+        putRoles(oa, "scope-org-target", roleDto(a), orgAdminDto(org)).andExpect(status().isNoContent)
     }
 }
