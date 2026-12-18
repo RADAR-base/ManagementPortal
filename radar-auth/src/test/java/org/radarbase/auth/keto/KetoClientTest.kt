@@ -47,9 +47,10 @@ internal class KetoClientTest {
     @Test
     fun check_and_list_with_awkward_names() = runBlocking {
         for (name in listOf("O'Brien study @x", "a#b:c d+e&f=g%20ü😀")) {
-            write.patch(project(name, "a"), emptySet())
+            val tuples = project(name, "a")
+            write.patch(tuples, emptySet())
             assertTrue(read.check(KetoObject("Project", name), "PROJECT_READ", "a"), name)
-            assertEquals(1, read.list(KetoObject("Project", name)).size, name)
+            assertEquals(tuples.size, read.list(KetoObject("Project", name)).size, name)
         }
     }
 

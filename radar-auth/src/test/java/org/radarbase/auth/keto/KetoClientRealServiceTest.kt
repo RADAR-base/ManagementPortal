@@ -99,12 +99,12 @@ internal class KetoClientRealServiceTest {
         val pageSize = first["relation_tuples"]!!.jsonArray.size
         val nextToken = first["next_page_token"]?.jsonPrimitive?.content
         log("list: keto first page size=$pageSize next_page_token present=${!nextToken.isNullOrEmpty()}")
-        assertTrue(pageSize < 251 && !nextToken.isNullOrEmpty())
+        assertTrue(pageSize < tuples.size && !nextToken.isNullOrEmpty())
         val t0 = System.nanoTime()
         val listed = read.list(obj)
-        log("list: 251 tuples in ${(System.nanoTime() - t0) / 1_000_000} ms")
+        log("list: ${tuples.size} tuples in ${(System.nanoTime() - t0) / 1_000_000} ms")
         assertEquals(tuples.filter { it.obj == obj }.toSet(), listed)
-        assertEquals(251, listed.size)
+        assertEquals(tuples.size, listed.size)
     }
 
     /**
@@ -136,7 +136,7 @@ internal class KetoClientRealServiceTest {
                 assertTrue(delete.isSuccess || delete.exceptionOrNull() is KetoException)
                 if (n == 5_000) {
                     assertTrue(insert.isSuccess, "5k insert: ${insert.exceptionOrNull()}")
-                    assertEquals(n + 1, present.getOrThrow())
+                    assertEquals(tuples.size, present.getOrThrow())
                 }
             } finally {
                 k.stop()
@@ -150,7 +150,7 @@ internal class KetoClientRealServiceTest {
             val t = project("idem", setOf("i1"))
             write.patch(t, emptySet())
             write.patch(t, emptySet()) // insert again
-            assertEquals(2, read.list(KetoObject(Ns.PROJECT, "idem")).size)
+            assertEquals(t.size, read.list(KetoObject(Ns.PROJECT, "idem")).size)
             write.patch(emptySet(), t)
             write.patch(emptySet(), t) // delete again
             assertEquals(0, read.list(KetoObject(Ns.PROJECT, "idem")).size)
