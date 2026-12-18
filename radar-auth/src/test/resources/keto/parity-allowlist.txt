@@ -10,7 +10,7 @@
 #     Callers: sys (SYS_ADMIN), oa1 (ORGANIZATION_ADMIN o1), adm1/own1/aff1/ana1 (PROJECT_* of p1),
 #     s1 (PARTICIPANT p1), s2 (INACTIVE_PARTICIPANT p1, PARTICIPANT p2). Sources srcS1 (of s1) and
 #     srcUn (unassigned, p1), each by MP source id (.id) or name (.name).
-#   Globs: {a,b} is a choice; deny>allow lines may not use * (R103).
+#   Globs: {a,b} is a choice; deny>allow lines may not use *.
 #   direction: allow>deny (token allows, Keto denies) or deny>allow (Keto allows what the token denies:
 #     one ruling id per line); a line explains only its direction.
 #   reason: starts with one of KetoParityTest.ALLOWED_REASONS / DENY_ALLOW_RULINGS.

@@ -15,7 +15,7 @@ import javax.servlet.http.HttpServletResponse
 
 /**
  * The only authentication of every /api/webhook path (Spring Security ignores them all): Kratos sends the
- * shared secret as the value of the `Authorization` header, which Kratos redacts in its logs (R85, R90).
+ * shared secret as the value of the `Authorization` header, which Kratos redacts in its logs.
  * Refuses to be built with a blank, placeholder or short key.
  */
 class KratosWebhookKeyFilter(key: String?) : OncePerRequestFilter() {

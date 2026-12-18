@@ -309,7 +309,7 @@ internal class WebhookResourceIntTest(
         assertThat(userRepository.findOneByLogin("inactive-login")!!.activated).isFalse()
     }
 
-    // ---- shared-secret header (R69) ----
+    // ---- shared-secret header ----
 
     @Test
     fun every_endpoint_requires_the_webhook_key() {
@@ -360,7 +360,7 @@ internal class WebhookResourceIntTest(
             .andExpect(status().isUnauthorized)
     }
 
-    // ---- removed subjects stay deactivated (R86) ----
+    // ---- removed subjects stay deactivated ----
 
     @Test
     fun activate_does_nothing_for_a_removed_subject() {
@@ -378,7 +378,7 @@ internal class WebhookResourceIntTest(
         }
     }
 
-    // ---- identity link (R87) ----
+    // ---- identity link ----
 
     @Test
     fun staff_created_subjects_have_no_identity_and_an_identity_links_one_user() {
@@ -394,7 +394,7 @@ internal class WebhookResourceIntTest(
         }.isInstanceOf(Exception::class.java)
     }
 
-    // ---- create compensates, is idempotent and checks Kratos (R89, R92) ----
+    // ---- create compensates, is idempotent and checks Kratos ----
 
     @Test
     fun create_for_an_identity_unknown_to_kratos_is_refused() {

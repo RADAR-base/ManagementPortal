@@ -196,7 +196,7 @@ internal class UserResourceScopeIntTest(
     @Test
     @Transactional
     fun user_list_not_scope_filtered_known_gap() {
-        // known gap, ruling R115: list needs the USER_READ scope only; per-scope filtering is a follow-up
+        // list needs the USER_READ scope only
         savedUser("scope-list-b", adminOf(b))
         perform(get("/api/users?login=scope-list-b"), callerMvc("pa-a", a)).andExpect(status().isOk)
     }

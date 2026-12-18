@@ -186,7 +186,7 @@ class KetoSyncMarkers(
     private fun renamedFrom(current: String, old: String?) = old?.takeIf { it != current }
 
     private fun mark(session: EventSource, type: KetoEntityType, key: String, previous: String? = null) {
-        // R109: with Keto unconfigured nothing consumes markers; enabling it later relies on a resync
+        // with Keto unconfigured nothing consumes markers; enabling it later relies on a resync
         if (properties.authorization.keto.writeUrl.isNullOrBlank()) return
         if (!firstInTransaction(type, key, previous)) return
         session.doWork { connection ->

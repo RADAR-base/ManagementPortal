@@ -27,7 +27,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Task 2 real-service tests: [KetoReadClient] / [KetoWriteClient] against real oryd/keto:v26.2.0
+ * Real-service tests: [KetoReadClient] / [KetoWriteClient] against real oryd/keto:v26.2.0
  * (awkward ids, pagination, large patches, concurrency, Keto paused or stopped).
  * Measurements are printed with the prefix `KETO-IT`. Skipped when Docker is unavailable.
  */

@@ -1,4 +1,4 @@
-"""Run with run.sh. Task 6 real-service test: real Kratos v1.3.0 (committed ory_stack.yml hooks, via a fault-injecting proxy),
+"""Run with run.sh. Real-service test: real Kratos v1.3.0 (committed ory_stack.yml hooks, via a fault-injecting proxy),
 real MP war built from the branch HEAD, Postgres. Compose project kauth-t6-test, ports 47250-47259.
 usage: t6_test.py <keyfile> <mp.log> [section ...]   sections: 1 2 3 4 5   (6 is run by startup.sh)"""
 import base64, json, re, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
@@ -219,10 +219,10 @@ if "1" in SECTIONS:
     s, b, op, dt = register("s1-reopen@example.org", "t6-planning", "s1-reopen")
     check("1 same email succeeds once the project is ONGOING", (s, len(identities("s1-reopen@example.org")), nsubj("s1-reopen")), (200, 1, "1"))
     setstatus("t6-planning", "PLANNING")
-    # refusal text must not leak the reason (R58)
+    # refusal text must not leak the reason
     s1, b1, _, _ = register("s1-leak1@example.org", "t6-ended", "s1-leak1")
     s2, b2, _, _ = register("s1-leak2@example.org", "t6-unknown", "s1-leak2")
-    check("1 refusal text is identical for closed and unknown projects (R58)", refusal_ids(b1), refusal_ids(b2))
+    check("1 refusal text is identical for closed and unknown projects", refusal_ids(b1), refusal_ids(b2))
 
 # ---------------------------------------------------------------- 2. webhook key
 if "2" in SECTIONS:
@@ -328,7 +328,7 @@ if "3" in SECTIONS:
         else:
             check(f"3 forged/lookalike userId {f!r}: refused, no identity", (s, n), (400, 0),
               finding="accepted: a distinct login was created" if s == 200 else None)
-    # R87: a staff-chosen externalId never becomes the Kratos identity link
+    # a staff-chosen externalId never becomes the Kratos identity link
     check("3 victim row unchanged, no identity link from externalId", login_row("b-victim"), "b-victim:true:")
     check("3 user count with login like b-victim", sql("select count(*) from radar_user where login like 'b-victim%'"), "1")
     # user supplies an identity id: Kratos creates the id; nothing in traits can set it
@@ -507,7 +507,7 @@ if "4" in SECTIONS:
 
 # ---------------------------------------------------------------- 5. pairing
 if "5" in SECTIONS:
-    print("\n=== 5. pairing in each status (R84: not gated by status) ===")
+    print("\n=== 5. pairing in each status (not gated by status) ===")
     px(reset=True)
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec, utils
@@ -543,14 +543,14 @@ if "5" in SECTIONS:
         # staff pairing
         s, b = http("GET", f"{MP}/api/oauth-clients/pair?login={login}&clientId=pRMT", headers=auth)
         check(f"5 [{label}] staff pairing the participant", s, 200)
-        # participant self-pairing (R84: must NOT be gated by status)
+        # participant self-pairing (must NOT be gated by status)
         tok = mint(login, [f"{proj}:ROLE_PARTICIPANT"])
         s, b = http("GET", f"{MP}/api/oauth-clients/pair?login={login}&clientId=pRMT", headers={"Authorization": "Bearer " + tok})
         if st in (None, "ONGOING"):
             check(f"5 [{label}] participant self-pairing (accepts enrolment)", s, 200)
         else:
-            check(f"5 [{label}] participant self-pairing is NOT status-gated (R84)", s, 200,
-                  finding="R84 violated: self-pair refused with " + str(s) + " " + b[:80] + " (OAuthClientsResource.getRefreshToken self-enrolment gate)")
+            check(f"5 [{label}] participant self-pairing is NOT status-gated", s, 200,
+                  finding="self-pair refused with " + str(s) + " " + b[:80] + " (OAuthClientsResource.getRefreshToken self-enrolment gate)")
         # token sanity: the minted token is valid at all
         s, b = http("GET", f"{MP}/api/subjects/{login}", headers={"Authorization": "Bearer " + tok})
         info(f"5 [{label}] minted participant token reads own subject -> {s}")

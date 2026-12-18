@@ -191,7 +191,7 @@ class Subject(
                 + ", removed=" + removed
                 + ", user=" + user
                 + ", sources=" + sources
-                // attribute values can hold personal data such as the participant's email (R40)
+                // attribute values can hold personal data such as the participant's email
                 + ", attributeKeys=" + attributes.keys
                 + ", group=" + group
                 + "}")

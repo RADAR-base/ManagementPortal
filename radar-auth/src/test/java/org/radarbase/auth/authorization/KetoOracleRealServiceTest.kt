@@ -50,7 +50,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Task 3 real-service and security tests: [KetoAuthorizationOracle], [ShadowAuthorizationOracle] and
+ * Real-service and security tests: [KetoAuthorizationOracle], [ShadowAuthorizationOracle] and
  * [AuthorizationOracles] against real oryd/keto:v26.2.0 containers that this class starts, pauses
  * and stops itself. Measurements go to build/task3-real-service.txt.
  */
@@ -224,11 +224,11 @@ internal class KetoOracleRealServiceTest {
         assertTrue(r.sampler.maxThreads < r.sampler.startThreads + 300) { "threads grew: ${r.sampler.summary()}" }
         assertTrue(r.paused.median() < r.pausedPrimary.median() + 50) { "p99 shadow ${r.paused} vs primary ${r.pausedPrimary}" }
         assertTrue(r.healthy.median() < r.base.median() + 50) { "p99 shadow ${r.healthy} vs primary ${r.base}" }
-        // R52: at most maxInFlight (64) shadow checks are outstanding, so at most 64 stale ones reach Keto
+        // at most maxInFlight (64) shadow checks are outstanding, so at most 64 stale ones reach Keto
         assertTrue(r.flood <= 64) { "${r.flood} stale checks reached Keto after it recovered" }
     }
 
-    // T3-RS1, fixed by the R52 bulkhead; opt-in like the test above (10,000 calls through Docker's port forwarder)
+    // Fixed by the shadow bulkhead; opt-in like the test above (10,000 calls through Docker's port forwarder)
     @Test
     @EnabledIfEnvironmentVariable(named = "RADAR_AUTH_LOAD_TESTS", matches = "1")
     @Order(Int.MAX_VALUE)
@@ -310,7 +310,7 @@ internal class KetoOracleRealServiceTest {
         }
         // trailing slash is accepted
         assertTrue(allowed(AuthorizationOracles.create(AuthorizationBackend.KETO, relations, keto.readUrl + "/"), staffToken("root"), Permission.ORGANIZATION_CREATE, EntityDetails.global))
-        // a malformed URL fails at startup (T3-S4)
+        // a malformed URL fails at startup
         assertThrows<IllegalArgumentException> { AuthorizationOracles.create(AuthorizationBackend.KETO, relations, "not a url") }
     }
 
@@ -324,7 +324,7 @@ internal class KetoOracleRealServiceTest {
             subject = "ManagementPortalapp", username = "ManagementPortalapp", clientId = "ManagementPortalapp",
             expiresAt = Instant.now().plusSeconds(3600),
         )
-        // T3-S1 / R60: the grant type decides; Keto is asked (and, with no tuples, denies)
+        // the grant type decides; Keto is asked (and, with no tuples, denies)
         assertFalse(spoof.isClientCredentials)
         assertFalse(allowed(oracle, spoof, Permission.SUBJECT_DELETE, EntityDetails(project = "projB", subject = "partB")))
         assertFalse(allowed(oracle, spoof, Permission.ORGANIZATION_DELETE, EntityDetails(organization = "orgA")))
@@ -341,7 +341,7 @@ internal class KetoOracleRealServiceTest {
         assertFalse(allowed(oracle, base.copy(clientId = "c"), Permission.SUBJECT_READ, e), "no username, no sub, client id")
         assertFalse(allowed(oracle, base.copy(username = ""), Permission.SUBJECT_READ, e), "blank username")
         assertFalse(allowed(oracle, base.copy(subject = ""), Permission.SUBJECT_READ, e), "blank sub")
-        // a blank username counts as absent and falls back to sub (fix round 1, item 6)
+        // a blank username counts as absent and falls back to sub
         assertTrue(allowed(oracle, base.copy(username = "", subject = "root"), Permission.SUBJECT_READ, e))
         assertFalse(allowed(oracle, staffToken("root").copy(scopes = emptySet()), Permission.SUBJECT_READ, e), "empty scopes")
         assertFalse(allowed(oracle, staffToken("root").copy(scopes = setOf("SUBJECT.UPDATE")), Permission.SUBJECT_READ, e), "other scope")
@@ -358,7 +358,7 @@ internal class KetoOracleRealServiceTest {
         assertThrows<IllegalStateException> {
             runBlocking { oracle.hasPermission(orgAdm, Permission.PROJECT_UPDATE, EntityDetails(project = "projA"), Permission.Entity.ORGANIZATION) }
         }
-        // the lookup returning null (legacy project / not found) drops the Organization object (R28): only the project is checked
+        // the lookup returning null (legacy project / not found) drops the Organization object: only the project is checked
         val none = KetoAuthorizationOracle(KetoReadClient(keto.readUrl), object : EntityRelationService {
             override suspend fun findOrganizationOfProject(project: String): String? = null
         })
@@ -411,13 +411,13 @@ internal class KetoOracleRealServiceTest {
         assertTrue(allowed(oracle, mallory, Permission.MEASUREMENT_CREATE, src("id:$victimSrc")))
         assertTrue(allowed(oracle, admB, Permission.SOURCE_UPDATE, src("id:$victimSrc")))
         assertFalse(allowed(oracle, partA, Permission.MEASUREMENT_CREATE, src("id:$victimSrc")))
-        // an upper-case UUID is canonicalised (fix round 1, item 5); braced and URN forms do not reach the source
+        // an upper-case UUID is canonicalised; braced and URN forms do not reach the source
         assertTrue(allowed(oracle, partA, Permission.MEASUREMENT_CREATE, src(srcA.uppercase())))
         assertFalse(allowed(oracle, partA, Permission.MEASUREMENT_CREATE, src("{$srcA}")))
         assertFalse(allowed(oracle, partA, Permission.MEASUREMENT_CREATE, src("urn:uuid:$srcA")))
         assertFalse(allowed(oracle, partA, Permission.MEASUREMENT_CREATE, src("name:phone-A")))
         assertTrue(allowed(oracle, partA, Permission.MEASUREMENT_CREATE, src("phone-A")))
-        // mallory loses her UUID-named source by name (fail closed; R27/Task 8 forbids such names)
+        // mallory loses her UUID-named source by name (fail closed; such names are forbidden)
         assertFalse(allowed(oracle, mallory, Permission.MEASUREMENT_READ, src(victimSrc)))
         assertTrue(allowed(oracle, mallory, Permission.MEASUREMENT_READ, src(mallorySrc)))
     }
@@ -435,7 +435,7 @@ internal class KetoOracleRealServiceTest {
             allowed(shadow, token, Permission.SUBJECT_UPDATE, EntityDetails(project = "projA", subject = forged))
             val line = log.await("authz_shadow_mismatch")
             assertFalse(jwt in line)
-            // T3-S2 / R53: email-shaped logins are redacted; names are quoted and escaped
+            // email-shaped logins are redacted; names are quoted and escaped
             assertTrue("caller=<redacted>" in line && "@" !in line, line)
             assertFalse('\n' in line, "no raw newline: $line")
             assertTrue("subject=\"x\\nauthz_shadow_mismatch permission=PROJECT_DELETE caller=root primary=true shadow=false\"" in line, line)

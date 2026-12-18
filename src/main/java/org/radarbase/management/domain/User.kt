@@ -134,7 +134,7 @@ class User : AbstractEntity(), Serializable {
     }
 
     override fun toString(): String {
-        // ids only: names, emails and keys must not reach the logs (R88)
+        // ids only: names, emails and keys must not reach the logs
         return "User{id=$id}"
     }
 

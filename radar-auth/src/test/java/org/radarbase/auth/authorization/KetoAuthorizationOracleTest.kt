@@ -154,7 +154,7 @@ internal class KetoAuthorizationOracleTest {
         }
     }
 
-    // ---------- R51: named ancestors must be the stored ones ----------------------------------
+    // ---------- named ancestors must be the stored ones ----------------------------------
 
     @Test
     fun relation_check_against_subject_set() = runBlocking {
@@ -192,7 +192,7 @@ internal class KetoAuthorizationOracleTest {
 
     @Test
     fun ancestry_named_past_an_unnamed_link_denies() {
-        // Task 4 parity: a project or organization named above an unnamed subject/project must be a stored one too
+        // Parity: a project or organization named above an unnamed subject/project must be a stored one too
         assertTrue(allowed(staff("admA"), Permission.SOURCE_UPDATE, EntityDetails(project = "projA", source = srcA)), "consistent")
         assertFalse(allowed(staff("admA"), Permission.SOURCE_UPDATE, EntityDetails(project = "projB", source = srcA)))
         assertFalse(allowed(staff("admA"), Permission.SOURCE_UPDATE, EntityDetails(project = "projB", source = "phone-A")))
@@ -206,7 +206,7 @@ internal class KetoAuthorizationOracleTest {
 
     @Test
     fun a_named_user_does_not_hide_the_other_named_entities() {
-        // R102 (Task 4 review I-1). Parity cases aff1 / oa1: the user check alone used to decide
+        // Parity cases aff1 / oa1: the user check alone used to decide
         // when the scope names no object, so the subject / project named next to it went unchecked.
         // admA holds projA only; partMoved is active in projB (projA is former: reads only)
         assertFalse(allowed(staff("admA"), Permission.SUBJECT_UPDATE, EntityDetails(subject = "partMoved", user = "admA"), Permission.Entity.ORGANIZATION))
@@ -215,7 +215,7 @@ internal class KetoAuthorizationOracleTest {
         // orgAdmA administers orgA; projB is in orgB
         assertFalse(allowed(staff("orgAdmA"), Permission.PROJECT_DELETE, EntityDetails(organization = "orgB", project = "projB", user = "orgAdmA"), Permission.Entity.SOURCE))
         assertTrue(allowed(staff("orgAdmA"), Permission.PROJECT_DELETE, EntityDetails(organization = "orgA", project = "projA", user = "orgAdmA"), Permission.Entity.SOURCE), "own project")
-        // nothing else named: the user check alone decides (R28)
+        // nothing else named: the user check alone decides
         assertTrue(allowed(staff("admA"), Permission.USER_UPDATE, EntityDetails(user = "admA2"), Permission.Entity.SOURCE))
         assertFalse(allowed(staff("admA"), Permission.USER_UPDATE, EntityDetails(user = "admB"), Permission.Entity.SOURCE))
     }
@@ -236,7 +236,7 @@ internal class KetoAuthorizationOracleTest {
         assertTrue(allowed(participant("partA"), Permission.MEASUREMENT_CREATE, EntityDetails(project = "projA", subject = "partA", source = srcA.uppercase())))
     }
 
-    // ---------- R60: client credentials ---------------------------------------------------------
+    // ---------- client credentials ---------------------------------------------------------
 
     @Test
     fun user_token_with_sub_equal_to_client_id_goes_to_keto() = withAllowAllKeto { stub, calls ->

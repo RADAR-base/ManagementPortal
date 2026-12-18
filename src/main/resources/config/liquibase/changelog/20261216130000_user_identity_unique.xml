@@ -17,7 +17,7 @@
                         http://www.liquibase.org/xml/ns/dbchangelog-ext http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-ext.xsd">
 
     <!--
-        A Kratos identity is linked to at most one user (R87). Identities that staff-chosen external ids
+        A Kratos identity is linked to at most one user. Identities that staff-chosen external ids
         copied onto several users cannot be told apart from real ones, so those links are dropped first.
     -->
     <changeSet id="20261216130000-1" author="radar">

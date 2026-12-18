@@ -1,5 +1,5 @@
 #!/bin/bash
-# Real-service e2e for the Kratos webhooks (task 6): Kratos v1.3.0 with the hooks committed in
+# Real-service e2e for the Kratos webhooks: Kratos v1.3.0 with the hooks committed in
 # src/main/docker/ory_stack.yml, a real MP war (identityServer.internal=false), Postgres, and a
 # fault-injecting proxy (proxy.py) between Kratos and MP. Compose project kauth-t6-test, ports 47250-47259.
 # Prereqs: docker, python3 with `cryptography`, openssl, java; MP war built with the test keystore copied to

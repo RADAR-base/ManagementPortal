@@ -97,7 +97,7 @@ class SubjectService(
         user.resetDate = ZonedDateTime.now()
         // default subject is activated.
         user.activated = activated
-        // only the Kratos webhook links an identity (R87); staff-chosen externalIds never do
+        // only the Kratos webhook links an identity; staff-chosen externalIds never do
         user.identity = identity
         // set if any devices are set as assigned
         subject.sources.forEach(

@@ -119,7 +119,7 @@ async function run(backend) {
   const r1 = await signIn(S.users.r1.email, S.users.r1.password)
   const admin = await signIn('admin@e2e.example.org', E.E2E_ADMIN_PASSWORD)
   if (backend !== 'token') {
-    // markers are not written while writeUrl is unset (R109), so rebuild the tuples after switching
+    // markers are not written while writeUrl is unset, so rebuild the tuples after switching
     const rs = await api(admin.token, '/admin/keto/resync', { method: 'POST' })
     t('resync ok', rs.status === 200 && rs.json?.failed === 0, rs.text)
   }
@@ -197,7 +197,7 @@ async function run(backend) {
   const put = await api(r1.token, `/users/${lg}/roles`, { method: 'PUT', body: [{ projectId: ids.p1, authorityName: 'ROLE_PROJECT_AFFILIATE' }, { projectId: ids.p2, authorityName: 'ROLE_PROJECT_AFFILIATE' }] })
   t('6 PUT roles adding other project role gets 403', put.status === 403, String(put.status))
 
-  // 7. OPL namespaces on Keto (R8)
+  // 7. OPL namespaces on Keto
   const ns = await j(`${KETO}/namespaces`)
   const have = new Set((ns.json?.namespaces ?? []).map((x) => x.name))
   t('7 Keto has the OPL namespaces', ['Platform', 'Organization', 'Project', 'Subject', 'User', 'Source'].every((x) => have.has(x)), ns.text.slice(0, 150))

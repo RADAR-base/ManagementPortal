@@ -20,7 +20,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * Task 2 security tests: [KetoReadClient] / [KetoWriteClient] against a hostile or broken HTTP
+ * Security tests: [KetoReadClient] / [KetoWriteClient] against a hostile or broken HTTP
  * server standing in for Keto. Every answer that is not a JSON boolean `true` from a 2xx must
  * deny or throw [KetoException]. Measurements are printed with the prefix `KETO-SEC`.
  */

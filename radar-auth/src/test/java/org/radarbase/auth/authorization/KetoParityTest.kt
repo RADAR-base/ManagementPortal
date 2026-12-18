@@ -55,7 +55,7 @@ import javax.net.ssl.SSLParameters
  * The parity test (spec 6.1): [KetoAuthorizationOracle] on a real oryd/keto:v26.2.0, loaded with
  * the generated OPL and the projector's tuples, against [MPAuthorizationOracle] (token roles) for
  * every caller x [Permission] x entity shape x [Permission.Entity] scope. An entity shape is each
- * combination of organization, project, subject, source (by MP source id and by name, R27) and
+ * combination of organization, project, subject, source (by MP source id and by name) and
  * user of the fixture world, or none.
  *
  * Every difference must match a line of `keto/parity-allowlist.txt` of its direction, whose reason
@@ -156,7 +156,7 @@ internal class KetoParityTest {
     }
 
     /**
-     * The cases the matrix cannot express, explicit (R99): staff holding two roles, a removed
+     * The cases the matrix cannot express, explicit: staff holding two roles, a removed
      * participant (old token, no Keto tuples) and ids that exist nowhere ("ghosts").
      */
     @Test
@@ -348,7 +348,7 @@ internal class KetoParityTest {
                     if (dir == direction(true)) {
                         require(ALLOWED_REASONS.any { reason.startsWith(it) }) { "allowlist reason must start with one of $ALLOWED_REASONS: $line" }
                     } else {
-                        // R103: Keto allowing what the token denies is the dangerous direction: a ruling id per line and
+                        // Keto allowing what the token denies is the dangerous direction: a ruling id per line and
                         // explicit lists only, so a new permission, scope or fixture value is never covered by a wildcard
                         require(DENY_ALLOW_RULINGS.any { reason.startsWith(it) }) { "a deny>allow reason must start with one of $DENY_ALLOW_RULINGS: $line" }
                         require('*' !in pattern) { "a deny>allow line lists its values, no wildcard: $line" }
@@ -553,7 +553,7 @@ internal class KetoParityTest {
             "R102: a named user does not hide the other named entities",
         )
 
-        /** deny>allow: the ruling that allows the difference (R7, R16, R28 as above, R98: §6.3 stored ancestor). */
+        /** deny>allow: the ruling that allows the difference. */
         val DENY_ALLOW_RULINGS = listOf(
             "R7: a participant reaches only Subject#self",
             "R16: the former project's staff keep reads",

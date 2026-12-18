@@ -28,7 +28,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/** Not @Transactional: two real threads need committed rows to race on (N1). */
+/** Not @Transactional: two real threads need committed rows to race on. */
 @ExtendWith(SpringExtension::class)
 @SpringBootTest(classes = [ManagementPortalTestApp::class])
 internal class WebhookResourceConcurrencyIntTest(

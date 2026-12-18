@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Real Keto (oryd/keto:v26.2.0) loaded with the committed OPL and the projector's tuples: targeted
  * checks of the model (moved subject, source key spaces, depth). The full comparison with
- * [org.radarbase.auth.authorization.MPAuthorizationOracle] is KetoParityTest (Task 4), whose
+ * [org.radarbase.auth.authorization.MPAuthorizationOracle] is KetoParityTest, whose
  * `keto/parity-allowlist.txt` is the one list of expected differences. Skipped when Docker is unavailable.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)

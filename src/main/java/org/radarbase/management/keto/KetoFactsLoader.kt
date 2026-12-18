@@ -40,7 +40,7 @@ class KetoFactsLoader(private val em: EntityManager) {
         )
     }
 
-    /** `activeProject` comes from the PARTICIPANT role, not MP's associatedProject (R29). */
+    /** `activeProject` comes from the PARTICIPANT role, not MP's associatedProject. */
     fun subject(login: String): SubjectFacts? {
         val subject = em.createQuery("select s from Subject s join s.user u where u.login = :l", Subject::class.java)
             .setParameter("l", login).resultList.firstOrNull() ?: return null
@@ -95,7 +95,7 @@ class KetoFactsLoader(private val em: EntityManager) {
     fun sourcesOfProject(name: String) =
         uuids("select s.sourceId from Source s where s.project.projectName = :n and s.deleted = false", "n" to name)
 
-    /** Ids of live sources whose NAME parses as a UUID: source lookups would take them for ids (R27). */
+    /** Ids of live sources whose NAME parses as a UUID: source lookups would take them for ids. */
     fun sourceIdsWithUuidShapedNames(): List<String> = em.createQuery("select s from Source s where s.deleted = false", Source::class.java)
         .resultList.filter { runCatching { UUID.fromString(it.sourceName) }.isSuccess }.map { it.sourceId.toString() }
 

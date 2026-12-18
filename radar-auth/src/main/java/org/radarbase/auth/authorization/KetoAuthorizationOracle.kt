@@ -15,7 +15,7 @@ import org.slf4j.LoggerFactory
 fun RadarToken.ketoSubjectId(): String? = username?.takeIf { it.isNotBlank() } ?: subject?.takeIf { it.isNotBlank() }
 
 /**
- * A value for a key=value log line: email-shaped values are `<redacted>` (R23/R53); values that
+ * A value for a key=value log line: email-shaped values are `<redacted>`; values that
  * could forge keys or lines (space, `=`, quote, backslash, control or line-separator characters)
  * are quoted and escaped.
  */
@@ -88,8 +88,8 @@ class KetoAuthorizationOracle(
             if (keto.check(KetoObject.PLATFORM, permission.name, caller)) return true
             val minimum = entity.minimumEntityOrNull() ?: return false
             // 4. the minimum entity's object and the scope's object (if the entity reaches it), plus
-            //    the named ancestry (R51); every check must allow. A named user must not hide the
-            //    other named entities (R102): the most specific one is checked too, so R28's
+            //    the named ancestry; every check must allow. A named user must not hide the
+            //    other named entities: the most specific one is checked too, so the
             //    user-only check applies only when the user is all that is named.
             val named = entity.copy(user = null).minimumEntityOrNull()
             val objects = listOfNotNull(minimum, named, entityScope).distinct()
@@ -106,7 +106,7 @@ class KetoAuthorizationOracle(
     }
 
     /**
-     * R51: every ancestor the entity names must be the stored one. Keto follows stored ancestry,
+     * every ancestor the entity names must be the stored one. Keto follows stored ancestry,
      * while a caller may act on the named one (e.g. move a subject into the named project).
      */
     private fun ancestry(entity: EntityDetails): List<suspend () -> Boolean> {
@@ -134,7 +134,7 @@ class KetoAuthorizationOracle(
             } else {
                 null
             },
-            // an ancestor named above an unnamed link: resolve the link from the stored tuples (Task 4)
+            // an ancestor named above an unnamed link: resolve the link from the stored tuples
             if (source != null && subject == null && project != null) {
                 suspend { project in storedProjects(KetoObjects.source(source)) }
             } else {

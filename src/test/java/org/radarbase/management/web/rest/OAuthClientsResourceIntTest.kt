@@ -28,7 +28,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders
 import org.springframework.test.web.servlet.setup.StandaloneMockMvcBuilder
 import org.springframework.transaction.annotation.Transactional
 
-/** Pairing (meta-token creation): a participant pairing themselves is self-enrolment (R45). */
+/** Pairing (meta-token creation): a participant pairing themselves is self-enrolment. */
 @ExtendWith(SpringExtension::class)
 @SpringBootTest(classes = [ManagementPortalTestApp::class])
 @Transactional

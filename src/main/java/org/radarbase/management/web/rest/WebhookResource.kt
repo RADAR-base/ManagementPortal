@@ -30,7 +30,7 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 
 /**
- * Kratos webhooks (spec §8.3). The shared secret (R69, R85) is checked by
+ * Kratos webhooks (spec §8.3). The shared secret is checked by
  * [org.radarbase.management.security.KratosWebhookKeyFilter] before any of these run.
  */
 @IdentityServerDisabled
@@ -85,7 +85,7 @@ internal class WebhookResource(
             }
         }
         // Kratos stored the identity before calling this hook; it never rolls back, so every refusal
-        // and failure from here on deletes it again, or the user is locked out with no subject (R89, R92).
+        // and failure from here on deletes it again, or the user is locked out with no subject.
         try {
             if (!kratosAdmin.identityExists(identityId)) return kratosRefusal("identity $identityId unknown to Kratos")
         } catch (ex: IOException) {
@@ -116,7 +116,7 @@ internal class WebhookResource(
      * Removes what this call made (the subject, if it created one) and the Kratos identity, then
      * refuses the sign-up. If either delete fails the failure is raised so that Kratos retries, and the
      * identity is kept while a subject may still be linked to it. If a concurrent call has meanwhile
-     * linked the identity to a subject, that call won: nothing is deleted and the sign-up succeeds (N1).
+     * linked the identity to a subject, that call won: nothing is deleted and the sign-up succeeds.
      */
     private suspend fun compensated(identityId: String, subjectLogin: String?): ResponseEntity<Any> {
         userRepository.findOneByIdentity(identityId)?.let {
@@ -166,7 +166,7 @@ internal class WebhookResource(
     private fun activateSubjectIdentity(identityId: String): ResponseEntity<Void> {
         val subject = subjectService.findOneByIdentity(identityId)
                 ?: return ResponseEntity.status(HttpStatus.NOT_FOUND).build()
-        // a discontinued participant stays deactivated, however often they verify (R86)
+        // a discontinued participant stays deactivated, however often they verify
         if (subject.removed) {
             logger.info("Identity {} belongs to a removed subject, not activated", identityId)
             return ResponseEntity.ok().build()
@@ -199,8 +199,8 @@ internal class WebhookResource(
     }
 
     /**
-     * The project (loaded from the database by name, R45) and the new login when the identity may
-     * enrol; null otherwise. The reason is logged with ids only (R40).
+     * The project (loaded from the database by name) and the new login when the identity may
+     * enrol; null otherwise. The reason is logged with ids only.
      */
     private fun enrolment(identity: KratosSessionDTO.Identity): Pair<ProjectDTO, String>? {
         fun refuse(reason: String): Nothing? {
@@ -241,7 +241,7 @@ internal class WebhookResource(
     }
 
     companion object {
-        /** One text for every refusal, so sign-up does not reveal which projects or logins exist (R58). */
+        /** One text for every refusal, so sign-up does not reveal which projects or logins exist. */
         private const val REFUSAL_TEXT = "This study is not accepting new participants."
         private val logger = LoggerFactory.getLogger(WebhookResource::class.java)
         private const val KRATOS_SUBJECT_SCHEMA = "subject"
