@@ -197,9 +197,14 @@ class KetoRelay(
         return insert.size + delete.size
     }
 
-    private fun isOwned(t: RelationTuple) = (t.obj.namespace to t.relation) in owned
+    /** MP writes the tuple's relation and its subject is a user or an MP object; other writers' subject sets are left alone. */
+    private fun isOwned(t: RelationTuple) =
+        (t.obj.namespace to t.relation) in owned && t.subjectSet?.let { it.namespace in MP_NAMESPACES } != false
 
     companion object {
+        /** Namespaces MP writes; a subject set in any other namespace belongs to another writer. */
+        val MP_NAMESPACES: Set<String> = setOf(Ns.PLATFORM, Ns.ORGANIZATION, Ns.PROJECT, Ns.SUBJECT, Ns.SOURCE, Ns.USER)
+
         /** Every (namespace, relation) the projector emits; `nobody` and the permit names are never written or touched. */
         val DEFAULT_OWNED: Set<Pair<String, String>> = setOf(
             Ns.PLATFORM to "sys_admins",

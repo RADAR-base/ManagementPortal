@@ -21,6 +21,8 @@ import java.time.Duration
 class KetoContainer(
     oplResource: String = "/keto/radar.opl.ts",
     private val namespaces: Set<String> = NAMESPACES,
+    /** OPL appended to [oplResource], e.g. a namespace another writer owns. */
+    extraOpl: String = "",
 ) : GenericContainer<KetoContainer>(DockerImageName.parse("oryd/keto:v26.2.0")) {
     init {
         val config = """
@@ -33,7 +35,8 @@ class KetoContainer(
               read: {host: 0.0.0.0, port: 4466}
               write: {host: 0.0.0.0, port: 4467}
         """.trimIndent()
-        val opl = KetoContainer::class.java.getResourceAsStream(oplResource)!!.use { it.readBytes() }
+        val opl = KetoContainer::class.java.getResourceAsStream(oplResource)!!.use { it.readBytes() } +
+            "\n$extraOpl\n".toByteArray()
         withCopyToContainer(Transferable.of(opl, 420), "/etc/keto/radar.opl.ts")
         withCopyToContainer(Transferable.of(config.toByteArray(), 420), "/etc/keto/keto.yml")
         withCommand("serve", "-c", "/etc/keto/keto.yml")

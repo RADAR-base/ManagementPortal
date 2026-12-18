@@ -79,6 +79,25 @@ class KetoRelayIntTest(
     }
 
     @Test
+    fun reconcile_keeps_tuples_whose_subject_set_is_not_mp_owned() {
+        val p = data.name("p")
+        val first = data.name("adm")
+        val second = data.name("adm")
+        data.project(p)
+        data.grant(first, RoleAuthority.PROJECT_ADMIN, project = p)
+        drain()
+        val foreign = RelationTuple(project(p), "admins", subjectSet = SubjectSet("Other", "o", "x"))
+        runBlocking { write.patch(insert = setOf(foreign), delete = emptySet()) }
+
+        data.grant(second, RoleAuthority.PROJECT_OWNER, project = p)
+        drain()
+
+        val now = tuples(project(p))
+        assertTrue(foreign in now, "tuple pointing outside MP's namespaces is left alone")
+        assertTrue(RelationTuple(project(p), "owners", subjectId = second) in now, "MP's own tuples still reconcile")
+    }
+
+    @Test
     fun rename_removes_old_object_and_pointers() {
         val o = data.name("o")
         val p = data.name("p")
@@ -236,7 +255,10 @@ class KetoRelayIntTest(
     }
 
     companion object {
-        private val keto = KetoContainer().also { it.start() }
+        private val keto = KetoContainer(
+            namespaces = KetoContainer.NAMESPACES + "Other",
+            extraOpl = "class Other implements Namespace {}",
+        ).also { it.start() }
 
         @JvmStatic
         @AfterAll
