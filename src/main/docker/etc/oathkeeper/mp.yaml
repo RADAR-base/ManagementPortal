@@ -1,0 +1,24 @@
+# ManagementPortal behind the gateway: MP validates tokens itself, so noop/allow.
+# Everything not matched here gets 404 (deny by default). MP's Kratos webhooks (/api/webhook/**) are
+# unauthenticated by design and must never be reachable from outside: Kratos calls MP directly on the
+# internal network. The patterns below exclude that path and any "." / ".." path segment (so it cannot be
+# reached as /api/x/../webhook). MP names may contain space, ' and @ (they are percent-encoded in paths).
+- id: mp-api
+  upstream:
+    url: http://managementportal:8080
+  match:
+    url: '<https?>://<[^/;]+>/managementportal/api/<(?:[^/;.w][^/;]*|\.[^/;.][^/;]*|\.\.[^/;]+|w|w[^/;e][^/;]*|we|we[^/;b][^/;]*|web|web[^/;h][^/;]*|webh|webh[^/;o][^/;]*|webho|webho[^/;o][^/;]*|webhoo|webhoo[^/;k][^/;]*|webhook[^/;]+)(?:/(?:[^/;.][^/;]*|\.[^/;.][^/;]*|\.\.[^/;]+))*/?>'
+    methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD]
+  authenticators: [{handler: noop}]
+  authorizer: {handler: allow}
+  mutators: [{handler: noop}]
+
+- id: mp-other
+  upstream:
+    url: http://managementportal:8080
+  match:
+    url: '<https?>://<[^/;]+>/managementportal<(?:/?|/(?:[^/;.a][^/;]*|\.[^/;.][^/;]*|\.\.[^/;]+|a|a[^/;p][^/;]*|ap|ap[^/;i][^/;]*|api[^/;]+)(?:/(?:[^/;.][^/;]*|\.[^/;.][^/;]*|\.\.[^/;]+))*/?)>'
+    methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD]
+  authenticators: [{handler: noop}]
+  authorizer: {handler: allow}
+  mutators: [{handler: noop}]

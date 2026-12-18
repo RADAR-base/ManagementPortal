@@ -1,0 +1,38 @@
+serve:
+  proxy:
+    port: 4455
+  api:
+    port: 4456
+
+log:
+  level: info
+  format: json
+
+access_rules:
+  matching_strategy: regexp
+  # One file per area; a deployment adds its own file to this list (or overrides it with
+  # ACCESS_RULES_REPOSITORIES) without editing the others.
+  repositories:
+    - file:///etc/config/oathkeeper/mp.yaml
+    - file:///etc/config/oathkeeper/kratos.yaml
+
+errors:
+  fallback:
+    - json
+  handlers:
+    json:
+      enabled: true
+      config:
+        verbose: false
+
+authenticators:
+  noop:
+    enabled: true
+
+authorizers:
+  allow:
+    enabled: true
+
+mutators:
+  noop:
+    enabled: true

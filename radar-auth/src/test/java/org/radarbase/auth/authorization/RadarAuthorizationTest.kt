@@ -83,6 +83,39 @@ internal class RadarAuthorizationTest {
     }
 
     @Test
+    fun projectAdminCannotWriteUsersOrRolesOnContainingOrganization() {
+        runBlocking {
+            val entity = EntityDetails(organization = "main")
+            val projectAdmin = TokenTestUtils.PROJECT_ADMIN_TOKEN.toRadarToken()
+            listOf(
+                Permission.USER_CREATE,
+                Permission.USER_UPDATE,
+                Permission.USER_DELETE,
+                Permission.ROLE_UPDATE,
+            ).forEach { p ->
+                assertFalse(
+                    oracle.hasPermission(projectAdmin, p, entity),
+                    "Project admin must not have $p on the containing organization",
+                )
+            }
+            listOf(
+                Permission.ORGANIZATION_READ,
+                Permission.USER_READ,
+                Permission.ROLE_READ,
+            ).forEach { p ->
+                assertTrue(oracle.hasPermission(projectAdmin, p, entity), "Project admin keeps $p")
+            }
+            val orgAdmin = TokenTestUtils.ORGANIZATION_ADMIN_TOKEN.toRadarToken()
+            val sysAdmin = TokenTestUtils.SUPER_USER_TOKEN.toRadarToken()
+            listOf(Permission.USER_CREATE, Permission.USER_UPDATE, Permission.USER_DELETE, Permission.ROLE_UPDATE)
+                .forEach { p ->
+                    assertTrue(oracle.hasPermission(orgAdmin, p, entity), "Org admin keeps $p")
+                    assertTrue(oracle.hasPermission(sysAdmin, p, entity), "Sys admin keeps $p")
+                }
+        }
+    }
+
+    @Test
     fun testCheckPermission() = runBlocking {
         val token: RadarToken = TokenTestUtils.SUPER_USER_TOKEN.toRadarToken()
         for (p in Permission.values()) {

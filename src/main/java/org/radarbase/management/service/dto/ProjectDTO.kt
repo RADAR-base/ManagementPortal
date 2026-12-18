@@ -80,3 +80,6 @@ class ProjectDTO : Serializable {
         const val PRIVACY_POLICY_URL = "Privacy-policy-url"
     }
 }
+
+/** Enrolment is open only while ONGOING; an unset status counts as ONGOING. */
+fun ProjectDTO.acceptsEnrolment(): Boolean = (projectStatus ?: ProjectStatus.ONGOING) == ProjectStatus.ONGOING

@@ -95,10 +95,17 @@ interface RadarToken {
     /**
      * Whether the current credentials were obtained with a OAuth 2.0 client credentials flow.
      *
+     * The grant type decides when the token carries one; otherwise only a token whose subject is
+     * its client id and that names no user (a user token's subject may equal a client id).
+     *
      * @return true if the client credentials flow was certainly used, false otherwise.
      */
     val isClientCredentials: Boolean
-        get() = grantType == CLIENT_CREDENTIALS || (subject != null && subject == clientId)
+        get() = if (!grantType.isNullOrBlank()) {
+            grantType == CLIENT_CREDENTIALS
+        } else {
+            subject != null && subject == clientId && username.isNullOrBlank()
+        }
 
     fun copyWithRoles(roles: Set<AuthorityReference>): RadarToken
 

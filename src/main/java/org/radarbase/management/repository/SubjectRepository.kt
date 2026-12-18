@@ -48,6 +48,9 @@ interface SubjectRepository : JpaRepository<Subject, Long?>, RevisionRepository<
     )
     fun findOneWithEagerBySubjectLogin(@Param("login") login: String?): Subject?
 
+    @Query("select subject from Subject subject WHERE subject.user.identity = :identity")
+    fun findOneByUserIdentity(@Param("identity") identity: String): Subject?
+
     @Query(
         "select subject from Subject subject "
                 + "WHERE subject.user.login in :logins"

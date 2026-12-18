@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ~ Copyright (c) 2021. The Hyve and respective contributors
+  ~
+  ~ Licensed under the Apache License, Version 2.0 (the "License");
+  ~ you may not use this file except in compliance with the License.
+  ~
+  ~ See the file LICENSE in the root of this repository.
+  ~
+  -->
+
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:ext="http://www.liquibase.org/xml/ns/dbchangelog-ext"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.4.xsd
+                        http://www.liquibase.org/xml/ns/dbchangelog-ext http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-ext.xsd">
+
+    <!--
+        A Kratos identity is linked to at most one user. Identities that staff-chosen external ids
+        copied onto several users cannot be told apart from real ones, so those links are dropped first.
+    -->
+    <changeSet id="20261216130000-1" author="radar">
+        <sql>UPDATE radar_user SET identity = NULL WHERE identity IN
+            (SELECT identity FROM (SELECT identity FROM radar_user WHERE identity IS NOT NULL
+             GROUP BY identity HAVING COUNT(*) &gt; 1) duplicates)</sql>
+    </changeSet>
+    <!-- NULLs never collide in a unique index, so this covers only the users that have an identity. -->
+    <changeSet id="20261216130000-2" author="radar">
+        <createIndex indexName="idx_user_identity_unique" tableName="radar_user" unique="true">
+            <column name="identity"/>
+        </createIndex>
+    </changeSet>
+</databaseChangeLog>

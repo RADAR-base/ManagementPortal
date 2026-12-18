@@ -33,9 +33,11 @@ public class LoggingAspect {
     /**
      * Pointcut that matches all repositories, services and Web REST endpoints.
      */
-    @Pointcut("within(org.radarbase.management.repository..*) || "
+    @Pointcut("(within(org.radarbase.management.repository..*) || "
             + "within(org.radarbase.management.service..*) || "
-            + "within(org.radarbase.management.web.rest..*)")
+            + "within(org.radarbase.management.web.rest..*)) && "
+            // its arguments carry the webhook key, emails and session cookies
+            + "!within(org.radarbase.management.web.rest.WebhookResource)")
     public void loggingPointcut() {
         // Method is empty as this is just a Pointcut, the implementations are in the advices.
     }

@@ -148,17 +148,16 @@ class ProjectResource(
             )
         }
         val newOrgName = org.name
+        val oldOrgName = existingProject?.organizationName
+        // the stored project together with its stored organization
         authService.checkPermission(
             Permission.PROJECT_UPDATE,
             { e: EntityDetails ->
-                e.organization(newOrgName)
+                e.organization(oldOrgName)
                 e.project(existingProject?.projectName)
             })
-        val oldOrgName = existingProject?.organizationName
         if (newOrgName != oldOrgName) {
-            authService.checkPermission(
-                Permission.PROJECT_UPDATE,
-                { e: EntityDetails -> e.organization(oldOrgName) })
+            // moving: also allowed on the target organization (organization only)
             authService.checkPermission(
                 Permission.PROJECT_UPDATE,
                 { e: EntityDetails -> e.organization(newOrgName) })

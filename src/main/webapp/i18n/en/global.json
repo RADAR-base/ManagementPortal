@@ -139,6 +139,7 @@
     },
     "error": {
         "internalServerError": "Internal server error",
+        "unreadableBody": "The request could not be read. Check the field values, for example an unknown status.",
         "internalParameterized": "Internal server error: {{ message }}",
         "server.not.reachable": "Server not reachable",
         "url.not.found": "Not found",
