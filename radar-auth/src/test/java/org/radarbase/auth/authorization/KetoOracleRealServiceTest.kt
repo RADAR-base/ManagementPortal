@@ -26,6 +26,9 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.radarbase.auth.keto.KetoContainer
+import org.radarbase.auth.keto.KetoObject
+import org.radarbase.auth.keto.Ns
+import org.radarbase.auth.keto.SubjectSet
 import org.radarbase.auth.keto.KetoReadClient
 import org.radarbase.auth.keto.KetoTupleProjector
 import org.radarbase.auth.keto.KetoWriteClient
@@ -65,6 +68,8 @@ internal class KetoOracleRealServiceTest {
 
     private val relations = object : EntityRelationService {
         override suspend fun findOrganizationOfProject(project: String): String? = mapOf("projA" to "orgA", "projB" to "orgB")[project]
+        override suspend fun projectNames(): Collection<String> = listOf("projA", "projB")
+        override suspend fun organizationNames(): Collection<String> = listOf("orgA", "orgB")
     }
 
     private val srcA = "3f2b6c1e-8a4d-4e0b-9c7a-1d2e3f4a5b6c"
@@ -100,7 +105,11 @@ internal class KetoOracleRealServiceTest {
         File("build/task3-real-service.txt").apply { parentFile.mkdirs() }.writeText(report.toString())
     }
 
-    private fun startKeto(): KetoContainer = KetoContainer().also {
+    // "Grp" stands in for a namespace another writer owns, whose members MP projects point at
+    private fun startKeto(): KetoContainer = KetoContainer(
+        namespaces = KetoContainer.NAMESPACES + "Grp",
+        extraOpl = "class Grp implements Namespace {\n  related: {\n    m: User[]\n  }\n}",
+    ).also {
         it.start()
         runBlocking { KetoWriteClient(it.writeUrl).patch(tuples, emptySet()) }
     }
@@ -281,6 +290,43 @@ internal class KetoOracleRealServiceTest {
     }
 
     // ---------- 4. factory ----------------------------------------------------------------------
+
+    @Test
+    fun user_granted_only_through_a_subject_set_sees_the_project() {
+        runBlocking {
+            KetoWriteClient(keto.writeUrl).patch(
+                setOf(
+                    RelationTuple(KetoObject(Ns.PROJECT, "projB"), "analysts", subjectSet = SubjectSet("Grp", "g", "m")),
+                    RelationTuple(KetoObject("Grp", "g"), "m", subjectId = "alice"),
+                ),
+                emptySet(),
+            )
+        }
+        val oracle = KetoAuthorizationOracle(KetoReadClient(keto.readUrl), relations)
+        val alice = staffToken("alice")
+        val referents = oracle.referentsByScope(alice, Permission.PROJECT_READ)
+        assertEquals(setOf("projB"), referents.projects)
+        assertEquals(emptySet<String>(), referents.organizations)
+        assertFalse(referents.global)
+        assertTrue(oracle.hasScope(alice, Permission.PROJECT_READ))
+    }
+
+    @Test
+    fun keto_referents_cover_org_admins_and_platform_admins() {
+        val oracle = KetoAuthorizationOracle(KetoReadClient(keto.readUrl), relations)
+        // token roles are ignored: orgAdmA holds no role in its token
+        assertEquals(setOf("orgA"), oracle.referentsByScope(staffToken("orgAdmA"), Permission.PROJECT_READ).organizations)
+        assertTrue(oracle.referentsByScope(staffToken("root"), Permission.PROJECT_READ).global)
+    }
+
+    @Test
+    fun user_with_no_tuple_sees_nothing() {
+        val oracle = KetoAuthorizationOracle(KetoReadClient(keto.readUrl), relations)
+        // a token role Keto does not back grants no listing
+        val nobody = staffToken("nobody", AuthorityReference(RoleAuthority.PROJECT_ADMIN, "projA"))
+        assertTrue(oracle.referentsByScope(nobody, Permission.PROJECT_READ).isEmpty())
+        assertFalse(oracle.hasScope(nobody, Permission.PROJECT_READ))
+    }
 
     @Test
     fun factory_backends_with_and_without_url() {

@@ -3,6 +3,7 @@ package org.radarbase.auth.authorization
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runBlocking
 import org.radarbase.auth.keto.KetoException
 import org.radarbase.auth.keto.KetoObject
 import org.radarbase.auth.keto.KetoReadClient
@@ -65,8 +66,9 @@ object KetoObjects {
 }
 
 /**
- * Answers [hasPermission] from Keto (spec 5.2); every other question from [tokenOracle], i.e.
- * from token roles (spec 5.3). Keto errors deny.
+ * Answers [hasPermission], [hasScope] and [referentsByScope] from Keto (spec 5.2); which
+ * roles may be granted a permission from [tokenOracle]'s static role table, the one the OPL is
+ * generated from (spec 5.3). Keto errors deny.
  */
 class KetoAuthorizationOracle(
     private val keto: KetoReadClient,
@@ -168,9 +170,42 @@ class KetoAuthorizationOracle(
     private suspend fun inOrganization(projects: Set<String>, organization: String) =
         projects.any { keto.check(KetoObject(Ns.PROJECT, it), "organization", SubjectSet(Ns.ORGANIZATION, organization)) }
 
-    override fun hasScope(identity: RadarToken, permission: Permission) = tokenOracle.hasScope(identity, permission)
+    /** The token scope gate, then whether Keto (or the caller's own participant roles) grants [permission] anywhere. */
+    override fun hasScope(identity: RadarToken, permission: Permission): Boolean {
+        if (permission.scope() !in identity.scopes) return false
+        if (identity.isClientCredentials) return true
+        return referentsByScope(identity, permission).run { global || !isEmpty() || personalProjects.isNotEmpty() }
+    }
 
-    override fun referentsByScope(identity: RadarToken, permission: Permission) = tokenOracle.referentsByScope(identity, permission)
+    /**
+     * Where the caller has [permission], answered from Keto: global from the platform object,
+     * organizations and projects by checking every known one, so grants reached through
+     * subject sets count. Personal projects (participants acting on their own data) still come
+     * from token roles. Keto errors deny.
+     */
+    override fun referentsByScope(identity: RadarToken, permission: Permission): AuthorityReferenceSet {
+        if (identity.isClientCredentials) return AuthorityReferenceSet(global = true)
+        val personal = tokenOracle.referentsByScope(identity, permission).personalProjects
+        val caller = identity.ketoSubjectId() ?: return AuthorityReferenceSet(personalProjects = personal)
+        return runBlocking {
+            try {
+                if (keto.check(KetoObject.PLATFORM, permission.name, caller)) {
+                    return@runBlocking AuthorityReferenceSet(global = true, personalProjects = personal)
+                }
+                coroutineScope {
+                    val orgs = async { ids(Ns.ORGANIZATION, relations.organizationNames(), permission, caller) }
+                    val projects = async { ids(Ns.PROJECT, relations.projectNames(), permission, caller) }
+                    AuthorityReferenceSet(organizations = orgs.await(), projects = projects.await(), personalProjects = personal)
+                }
+            } catch (ex: KetoException) {
+                logger.error("authz_keto_error permission={} scope=referents caller={} error={}", permission.name, logValue(caller), logValue(ex.message))
+                AuthorityReferenceSet(personalProjects = personal)
+            }
+        }
+    }
+
+    private suspend fun ids(ns: String, names: Collection<String>, permission: Permission, caller: String): Set<String> =
+        keto.checkAll(names.map { KetoObject(ns, it) }, permission.name, caller).mapTo(mutableSetOf()) { it.id }
 
     override fun Collection<RoleAuthority>.mayBeGranted(permission: Permission) = with(tokenOracle) { mayBeGranted(permission) }
 

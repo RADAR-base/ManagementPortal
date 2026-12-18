@@ -6,6 +6,7 @@ import org.radarbase.auth.authorization.AuthorizationBackend
 import org.radarbase.auth.authorization.AuthorizationOracle
 import org.radarbase.auth.authorization.AuthorizationOracles
 import org.radarbase.auth.authorization.EntityRelationService
+import org.radarbase.management.repository.OrganizationRepository
 import org.radarbase.management.repository.ProjectRepository
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -13,6 +14,7 @@ import org.springframework.context.annotation.Configuration
 @Configuration
 class AuthorizationConfiguration(
     private val projectRepository: ProjectRepository,
+    private val organizationRepository: OrganizationRepository,
     private val properties: ManagementPortalProperties,
 ) {
     // A shadow oracle is AutoCloseable; Spring infers its close() as the destroy method.
@@ -22,6 +24,15 @@ class AuthorizationConfiguration(
         object : EntityRelationService {
             override suspend fun findOrganizationOfProject(project: String): String? = withContext(Dispatchers.IO) {
                 projectRepository.findOneWithEagerRelationshipsByName(project)?.organizationName
+            }
+
+            // shortcut: lists every name per referents call; page or cache once installs outgrow a few thousand projects
+            override suspend fun projectNames(): Collection<String> = withContext(Dispatchers.IO) {
+                projectRepository.findAllProjectNames()
+            }
+
+            override suspend fun organizationNames(): Collection<String> = withContext(Dispatchers.IO) {
+                organizationRepository.findAllNames()
             }
         },
     )

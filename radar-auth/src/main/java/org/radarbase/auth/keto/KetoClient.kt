@@ -1,6 +1,11 @@
 package org.radarbase.auth.keto
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.future.await
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -102,6 +107,19 @@ class KetoReadClient(
         check(obj, permit, maxDepth) { put("subject_id", subjectId) }
 
     /**
+     * The objects among [objs] on which [subjectId] has [permit], checked at most
+     * [CHECK_ALL_CONCURRENCY] at a time; any Keto error fails the whole call.
+     */
+    suspend fun checkAll(objs: Collection<KetoObject>, permit: String, subjectId: String): Set<KetoObject> {
+        val limit = Semaphore(CHECK_ALL_CONCURRENCY)
+        return coroutineScope {
+            objs.distinct().map { o -> async { o.takeIf { limit.withPermit { check(it, permit, subjectId) } } } }
+                .awaitAll()
+                .filterNotNullTo(mutableSetOf())
+        }
+    }
+
+    /**
      * Whether [obj]`#`[relation] reaches [subjectSet] (e.g. a stored `Subject:s#project@Project:p`).
      * A null [SubjectSet.relation] is sent as `""`, as tuples linking an object itself are written.
      */
@@ -180,6 +198,9 @@ class KetoReadClient(
          * least 6 (we use 10); the model's longest path is 5 hops.
          */
         const val MAX_DEPTH = 10
+
+        /** Concurrent checks one [checkAll] call may have in flight. */
+        const val CHECK_ALL_CONCURRENCY = 16
 
         private const val MAX_PAGES = 10_000
     }
