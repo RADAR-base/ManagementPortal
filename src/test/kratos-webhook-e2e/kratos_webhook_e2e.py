@@ -2,7 +2,7 @@
 real MP war built from the branch HEAD, Postgres. Compose project kauth-t6-test, ports 47250-47259.
 usage: t6_test.py <keyfile> <mp.log> [section ...]   sections: 1 2 3 4 5   (6 is run by startup.sh)"""
 import base64, json, re, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
-import hashlib, os
+import os
 import http.client as hclient, http.cookiejar as cookiejar
 
 MPH, MPP = "127.0.0.1", 47251
@@ -70,7 +70,7 @@ def admin_token():
 
 
 def identities(email):
-    s, b = http("GET", f"{KA}/admin/identities?credentials_identifier={urllib.parse.quote(email)}")
+    _, b = http("GET", f"{KA}/admin/identities?credentials_identifier={urllib.parse.quote(email)}")
     return json.loads(b)
 
 
@@ -404,7 +404,10 @@ if "3" in SECTIONS:
                         "traits": {"email": em, "projects": [{"id": "t6-ongoing", "userId": login}]}}, opener=op)
             out[tag] = (s, em)
         ts = [threading.Thread(target=go, args=(t,)) for t in "ab"]
-        [t.start() for t in ts]; [t.join() for t in ts]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
         idents = [e for t in "ab" for e in identities(out[t][1])]
         subs = nsubj(login)
         linked = sql(f"select identity from radar_user where login='{login}'")

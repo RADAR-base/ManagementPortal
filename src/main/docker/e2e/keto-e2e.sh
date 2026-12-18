@@ -10,7 +10,7 @@ cd "$(dirname "$0")"
 DOCKER_DIR=$(cd .. && pwd); ROOT=$(cd ../../../.. && pwd)
 export COMPOSE_PROJECT_NAME=${E2E_PROJECT:-kauth-t9-impl}
 case $COMPOSE_PROJECT_NAME in kauth-t9*) ;; *) echo "refusing to run: E2E_PROJECT must start with kauth-t9 (down -v removes the project)"; exit 2;; esac
-command -v node >/dev/null && command -v docker >/dev/null || { echo "node and docker are required"; exit 2; }
+if ! command -v node >/dev/null || ! command -v docker >/dev/null; then echo "node and docker are required"; exit 2; fi
 docker image inspect kauth-t9-sep-auth:local >/dev/null 2>&1 || { echo "missing image kauth-t9-sep-auth:local: build it from radar-self-enrolment-ui (branch feat/keto-authz-117): docker build -t kauth-t9-sep-auth:local -f apps/auth/Dockerfile ."; exit 2; }
 for P in 47090 47091 47092 47093 47094 47095 47096 47097; do
   nc -z 127.0.0.1 $P 2>/dev/null && { echo "port $P is already in use; stop what listens there (not touching other projects' containers)"; exit 2; }

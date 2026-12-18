@@ -1,14 +1,21 @@
 # Test-only fault-injecting proxy between Kratos and MP (47254 -> 47251).
-import http.server, socketserver, json, time, urllib.request, urllib.error, threading, sys
+import http.server
+import json
+import socketserver
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
 MP = "http://127.0.0.1:47251"
 state = {"delay": {}, "fail": {}, "steal": None, "token": None, "log": []}
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"
-    def log_message(self, *a): pass
+    def log_message(self, format, *args): pass
     def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0); body = self.rfile.read(n)
         if self.path == "/__ctl":
-            d = json.loads(body); 
+            d = json.loads(body)
             if d.get("reset"): state.update(delay={}, fail={}, steal=None)
             for k in ("delay", "fail", "steal", "token"):
                 if k in d: state[k] = d[k]
