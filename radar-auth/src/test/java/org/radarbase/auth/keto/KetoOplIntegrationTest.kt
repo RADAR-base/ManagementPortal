@@ -81,6 +81,21 @@ internal class KetoOplIntegrationTest {
         assertFalse(check(src, "SOURCE_READ", orgAdmin, maxDepth = 4))
     }
 
+    @Test
+    fun sys_admin_passes_a_single_project_subject_or_source_check() {
+        val root = plain.login("root")
+        // what a gateway authorizer asks: one check on the entity, no separate Platform check
+        assertTrue(check(KetoObject(Ns.PROJECT, plain.pA1), "PROJECT_UPDATE", root))
+        assertTrue(check(KetoObject(Ns.PROJECT, plain.pL), "PROJECT_DELETE", root), "legacy project, no organization")
+        assertTrue(check(KetoObject(Ns.SUBJECT, plain.partMoved), "SUBJECT_UPDATE", root))
+        // Source -> subject -> project -> platform -> sys_admins stays within depth five
+        val src = KetoObject.sourceById(plain.source("srcA").id)
+        assertTrue(check(src, "MEASUREMENT_CREATE", root))
+        assertTrue(check(src, "SOURCE_DELETE", root, maxDepth = 5))
+        // the platform link admits no one else
+        assertFalse(check(KetoObject(Ns.PROJECT, plain.pB1), "PROJECT_UPDATE", plain.login("orgAdmA")))
+    }
+
     // ---------- world ------------------------------------------------------------------------
 
     private class Caller(val key: String, val login: String, val roles: List<AuthorityReference>, val participant: Boolean, val removed: Boolean = false)

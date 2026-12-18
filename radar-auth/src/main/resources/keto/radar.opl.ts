@@ -94,7 +94,7 @@ class User implements Namespace {
       this.related.organizations.traverse((o) => o.related.admins.includes(ctx.subject)) ||
       this.related.projects.traverse((p) => p.permits.PROJECT_DELETE(ctx)),
     ORGANIZATION_CREATE: (ctx: Context): boolean =>
-      this.related.nobody.includes(ctx.subject),
+      this.related.projects.traverse((p) => p.permits.ORGANIZATION_CREATE(ctx)),
     ORGANIZATION_READ: (ctx: Context): boolean =>
       this.related.organizations.traverse((o) => o.related.admins.includes(ctx.subject)) ||
       this.related.projects.traverse((p) => p.permits.ORGANIZATION_READ(ctx)),
@@ -117,9 +117,9 @@ class User implements Namespace {
       this.related.organizations.traverse((o) => o.related.admins.includes(ctx.subject)) ||
       this.related.projects.traverse((p) => p.permits.OAUTHCLIENTS_DELETE(ctx)),
     AUDIT_READ: (ctx: Context): boolean =>
-      this.related.nobody.includes(ctx.subject),
+      this.related.projects.traverse((p) => p.permits.AUDIT_READ(ctx)),
     AUTHORITY_READ: (ctx: Context): boolean =>
-      this.related.nobody.includes(ctx.subject),
+      this.related.projects.traverse((p) => p.permits.AUTHORITY_READ(ctx)),
     MEASUREMENT_READ: (ctx: Context): boolean =>
       this.related.projects.traverse((p) => p.permits.MEASUREMENT_READ(ctx)),
     MEASUREMENT_CREATE: (ctx: Context): boolean =>
@@ -314,6 +314,7 @@ class Organization implements Namespace {
 
 class Project implements Namespace {
   related: {
+    platform: Platform[]
     organization: Organization[]
     admins: User[]
     owners: User[]
@@ -326,180 +327,217 @@ class Project implements Namespace {
     SOURCETYPE_CREATE: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
-      this.related.affiliates.includes(ctx.subject),
+      this.related.affiliates.includes(ctx.subject) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     SOURCETYPE_READ: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
       this.related.affiliates.includes(ctx.subject) ||
       this.related.analysts.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     SOURCETYPE_UPDATE: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
       this.related.affiliates.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     SOURCETYPE_DELETE: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
       this.related.affiliates.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     SOURCEDATA_CREATE: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
-      this.related.affiliates.includes(ctx.subject),
+      this.related.affiliates.includes(ctx.subject) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     SOURCEDATA_READ: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
       this.related.affiliates.includes(ctx.subject) ||
       this.related.analysts.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     SOURCEDATA_UPDATE: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
       this.related.affiliates.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     SOURCEDATA_DELETE: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
       this.related.affiliates.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     SOURCE_CREATE: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
       this.related.affiliates.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     SOURCE_READ: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
       this.related.affiliates.includes(ctx.subject) ||
       this.related.analysts.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     SOURCE_UPDATE: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
       this.related.affiliates.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     SOURCE_DELETE: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
       this.related.affiliates.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     SUBJECT_CREATE: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
       this.related.affiliates.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     SUBJECT_READ: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
       this.related.affiliates.includes(ctx.subject) ||
       this.related.analysts.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     SUBJECT_UPDATE: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
       this.related.affiliates.includes(ctx.subject) ||
       this.related.analysts.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     SUBJECT_DELETE: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     USER_CREATE: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     USER_READ: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     USER_UPDATE: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     USER_DELETE: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     ROLE_CREATE: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
       this.related.affiliates.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     ROLE_READ: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
       this.related.affiliates.includes(ctx.subject) ||
       this.related.analysts.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     ROLE_UPDATE: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
       this.related.affiliates.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     ROLE_DELETE: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
       this.related.affiliates.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     PROJECT_CREATE: (ctx: Context): boolean =>
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     PROJECT_READ: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
       this.related.affiliates.includes(ctx.subject) ||
       this.related.analysts.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     PROJECT_UPDATE: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     PROJECT_DELETE: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     ORGANIZATION_CREATE: (ctx: Context): boolean =>
-      this.related.nobody.includes(ctx.subject),
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     ORGANIZATION_READ: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
       this.related.affiliates.includes(ctx.subject) ||
       this.related.analysts.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     ORGANIZATION_UPDATE: (ctx: Context): boolean =>
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     ORGANIZATION_DELETE: (ctx: Context): boolean =>
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     OAUTHCLIENTS_CREATE: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
       this.related.affiliates.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     OAUTHCLIENTS_READ: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
       this.related.affiliates.includes(ctx.subject) ||
       this.related.analysts.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     OAUTHCLIENTS_UPDATE: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
       this.related.affiliates.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     OAUTHCLIENTS_DELETE: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
       this.related.affiliates.includes(ctx.subject) ||
-      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)),
+      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     AUDIT_READ: (ctx: Context): boolean =>
-      this.related.nobody.includes(ctx.subject),
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     AUTHORITY_READ: (ctx: Context): boolean =>
-      this.related.nobody.includes(ctx.subject),
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     MEASUREMENT_READ: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
       this.related.affiliates.includes(ctx.subject) ||
-      this.related.analysts.includes(ctx.subject),
+      this.related.analysts.includes(ctx.subject) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
     MEASUREMENT_CREATE: (ctx: Context): boolean =>
       this.related.admins.includes(ctx.subject) ||
       this.related.owners.includes(ctx.subject) ||
-      this.related.affiliates.includes(ctx.subject),
+      this.related.affiliates.includes(ctx.subject) ||
+      this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject)),
   }
 }
 
@@ -578,7 +616,7 @@ class Subject implements Namespace {
     PROJECT_DELETE: (ctx: Context): boolean =>
       this.related.project.traverse((p) => p.permits.PROJECT_DELETE(ctx)),
     ORGANIZATION_CREATE: (ctx: Context): boolean =>
-      this.related.nobody.includes(ctx.subject),
+      this.related.project.traverse((p) => p.permits.ORGANIZATION_CREATE(ctx)),
     ORGANIZATION_READ: (ctx: Context): boolean =>
       this.related.project.traverse((p) => p.permits.ORGANIZATION_READ(ctx)) ||
       this.related.former_projects.traverse((p) => p.permits.ORGANIZATION_READ(ctx)),
@@ -596,9 +634,11 @@ class Subject implements Namespace {
     OAUTHCLIENTS_DELETE: (ctx: Context): boolean =>
       this.related.project.traverse((p) => p.permits.OAUTHCLIENTS_DELETE(ctx)),
     AUDIT_READ: (ctx: Context): boolean =>
-      this.related.nobody.includes(ctx.subject),
+      this.related.project.traverse((p) => p.permits.AUDIT_READ(ctx)) ||
+      this.related.former_projects.traverse((p) => p.permits.AUDIT_READ(ctx)),
     AUTHORITY_READ: (ctx: Context): boolean =>
-      this.related.nobody.includes(ctx.subject),
+      this.related.project.traverse((p) => p.permits.AUTHORITY_READ(ctx)) ||
+      this.related.former_projects.traverse((p) => p.permits.AUTHORITY_READ(ctx)),
     MEASUREMENT_READ: (ctx: Context): boolean =>
       this.related.self.includes(ctx.subject) ||
       this.related.project.traverse((p) => p.permits.MEASUREMENT_READ(ctx)) ||
@@ -702,7 +742,8 @@ class Source implements Namespace {
       this.related.subject.traverse((s) => s.permits.PROJECT_DELETE(ctx)) ||
       this.related.project.traverse((p) => p.permits.PROJECT_DELETE(ctx)),
     ORGANIZATION_CREATE: (ctx: Context): boolean =>
-      this.related.nobody.includes(ctx.subject),
+      this.related.subject.traverse((s) => s.permits.ORGANIZATION_CREATE(ctx)) ||
+      this.related.project.traverse((p) => p.permits.ORGANIZATION_CREATE(ctx)),
     ORGANIZATION_READ: (ctx: Context): boolean =>
       this.related.subject.traverse((s) => s.permits.ORGANIZATION_READ(ctx)) ||
       this.related.project.traverse((p) => p.permits.ORGANIZATION_READ(ctx)),
@@ -725,9 +766,11 @@ class Source implements Namespace {
       this.related.subject.traverse((s) => s.permits.OAUTHCLIENTS_DELETE(ctx)) ||
       this.related.project.traverse((p) => p.permits.OAUTHCLIENTS_DELETE(ctx)),
     AUDIT_READ: (ctx: Context): boolean =>
-      this.related.nobody.includes(ctx.subject),
+      this.related.subject.traverse((s) => s.permits.AUDIT_READ(ctx)) ||
+      this.related.project.traverse((p) => p.permits.AUDIT_READ(ctx)),
     AUTHORITY_READ: (ctx: Context): boolean =>
-      this.related.nobody.includes(ctx.subject),
+      this.related.subject.traverse((s) => s.permits.AUTHORITY_READ(ctx)) ||
+      this.related.project.traverse((p) => p.permits.AUTHORITY_READ(ctx)),
     MEASUREMENT_READ: (ctx: Context): boolean =>
       this.related.subject.traverse((s) => s.permits.MEASUREMENT_READ(ctx)) ||
       this.related.project.traverse((p) => p.permits.MEASUREMENT_READ(ctx)),

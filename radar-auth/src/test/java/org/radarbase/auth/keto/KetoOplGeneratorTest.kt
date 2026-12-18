@@ -37,17 +37,22 @@ internal class KetoOplGeneratorTest {
     }
 
     @Test
-    fun sys_admin_only_through_platform() {
+    fun sys_admin_reaches_projects_only_through_platform() {
         assertEquals(
             "this.related.sys_admins.includes(ctx.subject)",
             permit("Platform", Permission.AUDIT_READ),
         )
-        assertFalse(opl.substringAfter("class Organization").contains("sys_admins"))
-        // nobody but SYS_ADMIN may read audits: entity namespaces point at the never-written `nobody`
-        listOf("User", "Organization", "Project", "Subject", "Source").forEach {
-            assertEquals("this.related.nobody.includes(ctx.subject)", permit(it, Permission.AUDIT_READ), it)
-        }
+        assertFalse(opl.substringAfter("class Organization").substringBefore("\nclass ").contains("sys_admins"))
+        // AUDIT_READ is SYS_ADMIN only: a project admits it through its platform link alone
+        assertEquals(PLATFORM_TERM, permit("Project", Permission.AUDIT_READ))
+        assertEquals("this.related.nobody.includes(ctx.subject)", permit("Organization", Permission.AUDIT_READ))
         assertFalse(opl.contains("!"))
+    }
+
+    @Test
+    fun every_project_permit_admits_sys_admins_through_platform() {
+        assertTrue(opl.contains("class Project implements Namespace {\n  related: {\n    platform: Platform[]\n"))
+        Permission.values().forEach { assertTrue(permit("Project", it).endsWith(PLATFORM_TERM), it.name) }
     }
 
     @Test
@@ -72,7 +77,8 @@ internal class KetoOplGeneratorTest {
         assertEquals(
             "this.related.admins.includes(ctx.subject) ||\n" +
                 "      this.related.owners.includes(ctx.subject) ||\n" +
-                "      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject))",
+                "      this.related.organization.traverse((o) => o.related.admins.includes(ctx.subject)) ||\n" +
+                "      $PLATFORM_TERM",
             permit("Project", Permission.PROJECT_UPDATE),
         )
     }
@@ -118,7 +124,7 @@ internal class KetoOplGeneratorTest {
         val custom = KetoOplGenerator.generate(
             mapOf(Permission.PROJECT_DELETE to setOf(RoleAuthority.PROJECT_ANALYST, RoleAuthority.SYS_ADMIN)),
         )
-        assertEquals("this.related.analysts.includes(ctx.subject)", permit("Project", Permission.PROJECT_DELETE, custom))
+        assertEquals("this.related.analysts.includes(ctx.subject) ||\n      $PLATFORM_TERM", permit("Project", Permission.PROJECT_DELETE, custom))
         assertEquals("this.related.sys_admins.includes(ctx.subject)", permit("Platform", Permission.PROJECT_DELETE, custom))
         assertEquals("this.related.nobody.includes(ctx.subject)", permit("Project", Permission.PROJECT_READ, custom))
         assertEquals("this.related.nobody.includes(ctx.subject)", permit("Platform", Permission.PROJECT_READ, custom))
@@ -134,6 +140,10 @@ internal class KetoOplGeneratorTest {
     @Test
     fun every_namespace_has_a_nobody_relation() {
         assertEquals(6, Regex("\n    nobody: User\\[\\]\n").findAll(opl).count())
+    }
+
+    private companion object {
+        const val PLATFORM_TERM = "this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject))"
     }
 
     private fun permit(namespace: String, permission: Permission, text: String = opl): String = text

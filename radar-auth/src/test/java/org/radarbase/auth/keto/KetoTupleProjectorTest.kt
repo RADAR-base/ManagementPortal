@@ -99,6 +99,7 @@ internal class KetoTupleProjectorTest {
                 RelationTuple(p, "owners", subjectId = "o"),
                 RelationTuple(p, "affiliates", subjectId = "f"),
                 RelationTuple(p, "analysts", subjectId = "n"),
+                RelationTuple(p, "platform", subjectSet = SubjectSet("Platform", "radar")),
             ),
             t,
         )
@@ -108,7 +109,10 @@ internal class KetoTupleProjectorTest {
     fun project_links_its_organization() {
         val t = KetoTupleProjector.tuples(ProjectFacts("p", "o", emptySet(), emptySet(), emptySet(), emptySet()))
         assertEquals(
-            setOf(RelationTuple(KetoObject("Project", "p"), "organization", subjectSet = SubjectSet("Organization", "o"))),
+            setOf(
+                RelationTuple(KetoObject("Project", "p"), "organization", subjectSet = SubjectSet("Organization", "o")),
+                RelationTuple(KetoObject("Project", "p"), "platform", subjectSet = SubjectSet("Platform", "radar")),
+            ),
             t,
         )
     }
@@ -152,6 +156,7 @@ internal class KetoTupleProjectorTest {
                 setOf(
                     RelationTuple(KetoObject("Project", name), "organization", subjectSet = SubjectSet("Organization", name)),
                     RelationTuple(KetoObject("Project", name), "admins", subjectId = name),
+                    RelationTuple(KetoObject("Project", name), "platform", subjectSet = SubjectSet("Platform", "radar")),
                 ),
                 KetoTupleProjector.tuples(ProjectFacts(name, name, setOf(name), emptySet(), emptySet(), emptySet())),
             )

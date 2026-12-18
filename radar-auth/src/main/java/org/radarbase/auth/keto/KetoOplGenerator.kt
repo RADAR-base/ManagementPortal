@@ -8,7 +8,9 @@ import java.io.File
 /**
  * Renders the Ory Permission Language model of radar-auth's permission matrix: one permit per
  * [Permission] on every namespace, OR-ing the path of every role the matrix grants it (spec 5.1).
- * SYS_ADMIN is only reachable through `Platform`. `USER_*` on a `User` only reaches callers with
+ * SYS_ADMIN holders are the `sys_admins` of `Platform`; every `Project` links the platform, so
+ * one check on a project, subject or source also admits them (a gateway needs no Platform check).
+ * `USER_*` on a `User` only reaches callers with
  * that permission on an organization or project where the target user holds a role.
  * A subject's `former_projects` (moved away from) only grant `*_READ` permits. Project roles
  * reach an `Organization` only for ORGANIZATION permissions, as `MPAuthorizationOracle` does.
@@ -21,6 +23,7 @@ object KetoOplGenerator {
         Ns.PLATFORM to listOf("sys_admins" to Ns.USER),
         Ns.ORGANIZATION to listOf("admins" to Ns.USER, "projects" to Ns.PROJECT),
         Ns.PROJECT to listOf(
+            "platform" to Ns.PLATFORM,
             "organization" to Ns.ORGANIZATION,
             "admins" to Ns.USER,
             "owners" to Ns.USER,
@@ -79,7 +82,10 @@ object KetoOplGenerator {
                 } else {
                     projectRelation(r)?.let { "this.related.$it.includes(ctx.subject)" }
                 }
-            }
+            } + listOfNotNull(
+                "this.related.platform.traverse((p) => p.related.sys_admins.includes(ctx.subject))"
+                    .takeIf { RoleAuthority.SYS_ADMIN in roles },
+            )
             Ns.SUBJECT -> listOfNotNull(
                 "this.related.self.includes(ctx.subject)".takeIf { RoleAuthority.PARTICIPANT in roles },
                 viaProject.takeIf { terms(Ns.PROJECT, p, roles).isNotEmpty() },

@@ -6,7 +6,7 @@ data class PlatformFacts(val sysAdminLogins: Set<String>)
 /** An organization, its ORGANIZATION_ADMIN logins and the names of its projects. */
 data class OrganizationFacts(val name: String, val adminLogins: Set<String>, val projectNames: Set<String>)
 
-/** A project, its organization (null for legacy projects) and its staff role holders by role. */
+/** A project, its organization (null for legacy projects) and its staff role holders by role. Every project links the platform. */
 data class ProjectFacts(
     val name: String,
     val organization: String?,
@@ -48,7 +48,8 @@ object KetoTupleProjector {
 
     fun tuples(f: ProjectFacts): Set<RelationTuple> {
         val p = obj(Ns.PROJECT, f.name)
-        return links(p, "organization", Ns.ORGANIZATION, setOfNotNull(f.organization)) +
+        return setOf(RelationTuple(p, "platform", subjectSet = SubjectSet(Ns.PLATFORM, KetoObject.PLATFORM.id))) +
+            links(p, "organization", Ns.ORGANIZATION, setOfNotNull(f.organization)) +
             users(p, "admins", f.admins) +
             users(p, "owners", f.owners) +
             users(p, "affiliates", f.affiliates) +
