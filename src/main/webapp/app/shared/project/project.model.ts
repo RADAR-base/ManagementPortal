@@ -2,10 +2,12 @@ import { copySourceType, SourceType } from '../../entities/source-type';
 import { copyGroup, Group } from '../group';
 import { MinimalOrganization } from '../organization';
 
-export const enum ProjectStatus {
-    'PLANNING',
-    'ONGOING',
-    'ENDED'
+export enum ProjectStatus {
+    PLANNING = 'PLANNING',
+    ONGOING = 'ONGOING',
+    FOLLOW_UP = 'FOLLOW_UP',
+    ENDED = 'ENDED',
+    ARCHIVED = 'ARCHIVED'
 }
 
 export interface MinimalProject {

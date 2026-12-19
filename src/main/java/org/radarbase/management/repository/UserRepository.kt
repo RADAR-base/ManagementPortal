@@ -37,6 +37,8 @@ interface UserRepository : JpaRepository<User, Long>, RevisionRepository<User, L
     fun findOneByEmail(email: String): User?
     fun findOneByLogin(login: String?): User?
 
+    fun findOneByIdentity(identity: String): User?
+
     @EntityGraph(attributePaths = ["roles", "roles.authority.name"])
     fun findOneWithRolesByLogin(login: String): User?
     fun findAllByLoginNot(pageable: Pageable, login: String): Page<User>

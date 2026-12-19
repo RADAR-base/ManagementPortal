@@ -1,0 +1,22 @@
+name: kauth-t6-test
+services:
+  pg:
+    image: postgres:15-alpine
+    environment: {POSTGRES_USER: radarbase, POSTGRES_PASSWORD: radarbase, POSTGRES_DB: managementportal}
+    ports: !override
+      - "127.0.0.1:47250:5432"
+  kratos:
+    extends:
+      file: ../../main/docker/ory_stack.yml
+      service: kratos
+    depends_on: !reset []
+    restart: "no"
+    ports: !override
+      - "127.0.0.1:47252:4433"
+      - "127.0.0.1:47253:4434"
+    environment:
+      - DSN=memory
+      - KRATOS_WEBHOOK_API_KEY=${KRATOS_WEBHOOK_API_KEY}
+      - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_0_CONFIG_URL=http://host.docker.internal:47254/managementportal/api/webhook/kratos/subjects/validate
+      - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_1_CONFIG_URL=http://host.docker.internal:47254/managementportal/api/webhook/kratos/subjects
+      - SELFSERVICE_FLOWS_VERIFICATION_AFTER_HOOKS_0_CONFIG_URL=http://host.docker.internal:47254/managementportal/api/webhook/kratos/subjects/activate

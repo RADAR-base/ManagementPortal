@@ -23,6 +23,7 @@ import javax.annotation.PostConstruct
     "org.radarbase.management.config",
     "org.radarbase.management.domain.support",
     "org.radarbase.management.filters",
+    "org.radarbase.management.keto",
     "org.radarbase.management.repository",
     "org.radarbase.management.service",
     "org.radarbase.management.security",

@@ -25,4 +25,7 @@ interface OrganizationRepository : JpaRepository<Organization, Long>, RevisionRe
     fun findAllByProjectNames(
         @Param("projectNames") projectNames: Collection<String>
     ): List<Organization>
+
+    @Query("select org.name from Organization org")
+    fun findAllNames(): List<String>
 }

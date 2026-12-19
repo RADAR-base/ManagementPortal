@@ -77,6 +77,9 @@ interface ProjectRepository : JpaRepository<Project, Long?>, RevisionRepository<
     )
     fun findProjectIdByName(@Param("name") name: String): Long?
 
+    @Query("select project.projectName from Project project")
+    fun findAllProjectNames(): List<String>
+
     @Query(
         "select project from Project project "
                 + "left join fetch project.groups "

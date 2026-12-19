@@ -263,6 +263,103 @@ internal class SourceResourceIntTest(
         Assertions.assertThat(testSource.assigned).isEqualTo(UPDATED_ASSIGNED)
     }
 
+    private fun projectAdminOfRadar(): MockMvc {
+        val user = org.radarbase.management.domain.User()
+        user.id = 2L
+        user.setLogin("admin")
+        user.activated = true
+        user.roles = mutableSetOf(
+            org.radarbase.management.domain.Role(org.radarbase.management.domain.Authority("ROLE_PROJECT_ADMIN"), project)
+        )
+        val filter = OAuthHelper.createAuthenticationFilter(user)
+        filter.init(MockFilterConfig())
+        return MockMvcBuilders.standaloneSetup(sourceResource).setControllerAdvice(exceptionTranslator)
+            .setMessageConverters(jacksonMessageConverter).addFilter<StandaloneMockMvcBuilder>(filter)
+            .defaultRequest<StandaloneMockMvcBuilder>(MockMvcRequestBuilders.get("/").with(OAuthHelper.bearerToken()))
+            .build()
+    }
+
+    private fun projectRef(id: Long, name: String) =
+        org.radarbase.management.service.dto.MinimalProjectDetailsDTO().also { it.id = id; it.projectName = name }
+
+    @Test
+    @Transactional
+    fun projectAdminCannotCreateSourceInOtherProjectWithSpoofedName(): Unit {
+        val other = projectRepository.findAll().first { it.id != project.id }
+        val mvc = projectAdminOfRadar()
+        fun post(ref: org.radarbase.management.service.dto.MinimalProjectDetailsDTO) =
+            sourceMapper.sourceToSourceDTO(source).also { it.project = ref }.let {
+                mvc.perform(
+                    MockMvcRequestBuilders.post("/api/sources").contentType(TestUtil.APPLICATION_JSON_UTF8)
+                        .content(TestUtil.convertObjectToJsonBytes(it))
+                )
+            }
+        post(projectRef(other.id!!, project.projectName!!)).andExpect(MockMvcResultMatchers.status().isBadRequest())
+        post(projectRef(other.id!!, other.projectName!!)).andExpect(MockMvcResultMatchers.status().isForbidden())
+        post(projectRef(project.id!!, project.projectName!!)).andExpect(MockMvcResultMatchers.status().isCreated())
+    }
+
+    @Test
+    @Transactional
+    fun projectAdminCannotMoveSourceIntoOtherProject(): Unit {
+        val other = projectRepository.findAll().first { it.id != project.id }
+        sourceRepository.saveAndFlush(source)
+        val mvc = projectAdminOfRadar()
+        val cases = listOf(
+            projectRef(other.id!!, project.projectName!!) to MockMvcResultMatchers.status().isBadRequest(),
+            projectRef(other.id!!, other.projectName!!) to MockMvcResultMatchers.status().isForbidden(),
+        )
+        for ((ref, expected) in cases) {
+            val dto = sourceMapper.sourceToSourceDTO(sourceRepository.findById(source.id!!).get()).also { it.project = ref }
+            mvc.perform(
+                MockMvcRequestBuilders.put("/api/sources").contentType(TestUtil.APPLICATION_JSON_UTF8)
+                    .content(TestUtil.convertObjectToJsonBytes(dto))
+            ).andExpect(expected)
+        }
+        sourceRepository.flush()
+        Assertions.assertThat(sourceRepository.findById(source.id!!).get().project!!.id).isEqualTo(project.id)
+    }
+
+    @Test
+    @Transactional
+    fun createSourceWithUuidName_isRejected(): Unit {
+        val dto = sourceMapper.sourceToSourceDTO(source)
+        dto.sourceName = java.util.UUID.randomUUID().toString()
+        restDeviceMockMvc.perform(
+            MockMvcRequestBuilders.post("/api/sources")
+                .contentType(TestUtil.APPLICATION_JSON_UTF8)
+                .content(TestUtil.convertObjectToJsonBytes(dto))
+        ).andExpect(MockMvcResultMatchers.status().isBadRequest())
+    }
+
+    @Test
+    @Transactional
+    fun updateSourceName_uuidOnlyIfOwnSourceId(): Unit {
+        sourceRepository.saveAndFlush(source)
+        val own = sourceMapper.sourceToSourceDTO(sourceRepository.findById(source.id!!).get())
+        fun put(name: String) = restDeviceMockMvc.perform(
+            MockMvcRequestBuilders.put("/api/sources")
+                .contentType(TestUtil.APPLICATION_JSON_UTF8)
+                .content(TestUtil.convertObjectToJsonBytes(own.also { it.sourceName = name }))
+        )
+        put(java.util.UUID.randomUUID().toString()).andExpect(MockMvcResultMatchers.status().isBadRequest())
+        put(own.sourceId.toString().uppercase()).andExpect(MockMvcResultMatchers.status().isOk())
+    }
+
+    @Test
+    @Transactional
+    fun requireNameNotUuid_rules(): Unit {
+        val id = java.util.UUID.randomUUID()
+        org.radarbase.management.service.SourceService.requireNameNotUuid(null, null)
+        org.radarbase.management.service.SourceService.requireNameNotUuid("watch-1", id)
+        org.radarbase.management.service.SourceService.requireNameNotUuid(id.toString(), id)
+        org.radarbase.management.service.SourceService.requireNameNotUuid(id.toString().uppercase(), id)
+        listOf(id.toString() to null, java.util.UUID.randomUUID().toString() to id, "1-1-1-1-1" to id).forEach { (n, own) ->
+            Assertions.assertThatThrownBy { org.radarbase.management.service.SourceService.requireNameNotUuid(n, own) }
+                .isInstanceOf(org.radarbase.management.web.rest.errors.BadRequestException::class.java)
+        }
+    }
+
     @Test
     @Transactional
     @Throws(Exception::class)

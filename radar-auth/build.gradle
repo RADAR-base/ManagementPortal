@@ -7,6 +7,7 @@ plugins {
     id 'org.jetbrains.kotlin.jvm'
     id 'org.jetbrains.kotlin.plugin.serialization'
     id 'org.jetbrains.dokka'
+    id 'java-test-fixtures'
 }
 
 sourceCompatibility = JavaVersion.VERSION_17
@@ -38,8 +39,9 @@ dependencies {
     testImplementation group: 'org.junit.jupiter', name: 'junit-jupiter-api', version: junit_version
     testImplementation group: 'com.github.tomakehurst', name: 'wiremock', version: wiremock_version
     testImplementation group: 'org.hamcrest', name: 'hamcrest', version: hamcrest_version
+    testFixturesApi "org.testcontainers:testcontainers:${testcontainers_version}"
 
-    testRuntimeOnly group: 'ch.qos.logback', name: 'logback-classic', version: logback_version
+    testImplementation group: 'ch.qos.logback', name: 'logback-classic', version: logback_version
     testRuntimeOnly group: 'org.junit.jupiter', name: 'junit-jupiter-engine', version: junit_version
 
 }
@@ -57,6 +59,14 @@ test {
         exceptionFormat = 'full'
     }
     useJUnitPlatform()
+}
+
+tasks.register('generateKetoOpl', JavaExec) {
+    description = 'Renders the Keto OPL model from the radar-auth permission matrix'
+    group = 'build'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'org.radarbase.auth.keto.KetoOplGenerator'
+    args file('src/main/resources/keto/radar.opl.ts').absolutePath
 }
 
 tasks.register('ghPagesJavadoc', Copy) {

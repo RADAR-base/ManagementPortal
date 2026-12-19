@@ -1,0 +1,14 @@
+# Kratos public API at /kratos/. Allowed: login, logout, recovery, settings, verification, errors, OIDC
+# methods, sessions, health, schemas. Not routed (404): /self-service/registration* (enrolment must go
+# through SEP UI so the study gate runs; spec 8.4), the admin API, and anything else.
+- id: kratos-public
+  upstream:
+    url: http://kratos:4433
+    strip_path: /kratos
+    preserve_host: true
+  match:
+    url: '<https?>://<[^/;]+>/kratos/<(?:sessions|health|schemas|\.well-known|self-service/(?:login|logout|recovery|settings|verification|errors|methods))(?:/(?:[^/;.][^/;]*|\.[^/;.][^/;]*|\.\.[^/;]+))*/?>'
+    methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD]
+  authenticators: [{handler: noop}]
+  authorizer: {handler: allow}
+  mutators: [{handler: noop}]

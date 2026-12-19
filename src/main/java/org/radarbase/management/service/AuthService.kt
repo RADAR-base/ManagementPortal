@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import org.radarbase.auth.authorization.*
 import org.radarbase.auth.token.RadarToken
 import org.radarbase.management.security.NotAuthorizedException
+import org.slf4j.LoggerFactory
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.stereotype.Service
 import java.util.*
@@ -30,9 +31,8 @@ class AuthService(
         val token = token ?: throw NotAuthorizedException("User without authentication does not have permission.")
 
         if (!oracle.hasScope(token, permission)) {
-            throw NotAuthorizedException(
-                "User ${token.username} with client ${token.clientId} does not have permission $permission"
-            )
+            log.warn("Denied scope {} for subject {}", permission.name, token.subject)
+            throw NotAuthorizedException("Missing required permission ${permission.name}")
         }
     }
 
@@ -57,11 +57,13 @@ class AuthService(
         }
 
         if (!hasPermission) {
-            throw NotAuthorizedException(
-                "User ${token.username} with client ${token.clientId} does not have permission $permission to scope $scope of $entity"
-            )
+            log.warn("Denied {} on scope {} for subject {}", permission.name, scope, token.subject)
+            throw NotAuthorizedException("Missing required permission ${permission.name}")
         }
     }
+
+    /** Whether the caller is the user with [login] (the caller's Keto subject id: user_name, else sub). */
+    fun isCurrentUser(login: String?): Boolean = login != null && token?.ketoSubjectId() == login
 
     /**
      * Returns the referents this token has access to for a given permission.
@@ -76,5 +78,9 @@ class AuthService(
      */
     fun mayBeGranted(role: RoleAuthority, permission: Permission): Boolean = with(oracle) {
         role.mayBeGranted(permission)
+    }
+
+    private companion object {
+        private val log = LoggerFactory.getLogger(AuthService::class.java)
     }
 }

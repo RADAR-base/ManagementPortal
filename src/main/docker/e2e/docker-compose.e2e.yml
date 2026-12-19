@@ -1,0 +1,74 @@
+# Overlay on ../ory_stack.yml for keto-e2e.sh: adds ManagementPortal (service name `managementportal`, built
+# from this checkout) and its database, swaps SEP UI for the auth app built from radar-self-enrolment-ui, and
+# replaces the fixed dev host ports with loopback-only ports 47090-47099. Needs Docker Compose >= 2.24 (!reset).
+# Usage: see keto-e2e.sh (it sets the variables below).
+services:
+  mailslurper:
+    ports: !reset []
+  keto:
+    ports: ["127.0.0.1:${E2E_PORT_KETO_READ:-47095}:4466", "127.0.0.1:${E2E_PORT_KETO_WRITE:-47096}:4467"]
+  oathkeeper:
+    ports: !override ["127.0.0.1:${E2E_PORT_GATEWAY:-47090}:4455"]
+  kratos:
+    ports: !override ["127.0.0.1:${E2E_PORT_KRATOS_ADMIN:-47091}:4434"]
+    environment:
+      # Public URL of Kratos is the gateway (registration is blocked there).
+      - SERVE_PUBLIC_BASE_URL=http://localhost:${E2E_PORT_GATEWAY:-47090}/kratos/
+  hydra:
+    ports: !override ["127.0.0.1:${E2E_PORT_HYDRA_PUBLIC:-47092}:4444", "127.0.0.1:${E2E_PORT_HYDRA_ADMIN:-47093}:4445"]
+    environment:
+      - URLS_SELF_ISSUER=http://localhost:${E2E_PORT_HYDRA_PUBLIC:-47092}
+      - URLS_SELF_PUBLIC=http://localhost:${E2E_PORT_HYDRA_PUBLIC:-47092}
+      - URLS_CONSENT=http://localhost:${E2E_PORT_SEP:-47094}/consent
+      - URLS_LOGIN=http://localhost:${E2E_PORT_SEP:-47094}/oauth-login
+      - URLS_LOGOUT=http://localhost:${E2E_PORT_SEP:-47094}/logout
+  radar-self-enrolment-ui:
+    image: kauth-t9-sep-auth:local
+    ports: !override ["127.0.0.1:${E2E_PORT_SEP:-47094}:3001"]
+    volumes: !reset []
+    environment: !override
+      - PORT=3001
+      - HOSTNAME=0.0.0.0
+      - KRATOS_URL=http://kratos:4433
+      - KRATOS_ADMIN_URL=http://kratos:4434/admin
+      - HYDRA_ADMIN_URL=http://hydra:4445/admin
+      - HYDRA_PUBLIC_URL=http://hydra:4444
+      - NEXT_PUBLIC_HYDRA_PUBLIC_URL=http://localhost:${E2E_PORT_HYDRA_PUBLIC:-47092}
+      - INTERNAL_API_KEY=${E2E_INTERNAL_API_KEY:?set by keto-e2e.sh}
+      - TOKEN_HOOK_API_KEY=${E2E_INTERNAL_API_KEY:?set by keto-e2e.sh}
+    depends_on: [kratos, hydra]
+
+  managementportal-postgresql:
+    image: postgres:16-alpine
+    environment:
+      - POSTGRES_USER=radarbase
+      - POSTGRES_PASSWORD=radarbase
+      - POSTGRES_DB=managementportal
+
+  managementportal:
+    image: ${E2E_MP_IMAGE:-kauth-t9-mp:local}
+    depends_on: [managementportal-postgresql, kratos, hydra, keto]
+    ports: ["127.0.0.1:${E2E_PORT_MP:-47097}:8080"]
+    environment:
+      - SPRING_PROFILES_ACTIVE=prod,api-docs
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://managementportal-postgresql:5432/managementportal
+      - SPRING_DATASOURCE_USERNAME=radarbase
+      - SPRING_DATASOURCE_PASSWORD=radarbase
+      - MANAGEMENTPORTAL_COMMON_ADMINPASSWORD=${E2E_ADMIN_PASSWORD:?set by keto-e2e.sh}
+      - MANAGEMENTPORTAL_FRONTEND_CLIENT_SECRET=${E2E_ADMIN_PASSWORD}
+      - MANAGEMENTPORTAL_OAUTH_CLIENTS_FILE=/mp-includes/config/oauth_client_details.csv
+      - MANAGEMENTPORTAL_IDENTITYSERVER_INTERNAL=false
+      - MANAGEMENTPORTAL_IDENTITYSERVER_ADMINEMAIL=admin@e2e.example.org
+      - MANAGEMENTPORTAL_IDENTITYSERVER_PUBLICURL=http://kratos:4433
+      - MANAGEMENTPORTAL_IDENTITYSERVER_ADMINURL=http://kratos:4434
+      - MANAGEMENTPORTAL_IDENTITYSERVER_WEBHOOKAPIKEY=${KRATOS_WEBHOOK_API_KEY:?set by keto-e2e.sh}
+      - MANAGEMENTPORTAL_AUTHSERVER_INTERNAL=false
+      - MANAGEMENTPORTAL_AUTHSERVER_TOKENURL=http://hydra:4444/oauth2/token
+      - MANAGEMENTPORTAL_AUTHSERVER_ADMINURL=http://hydra:4445
+      - MANAGEMENTPORTAL_AUTHSERVER_AUTHURL=http://localhost:${E2E_PORT_HYDRA_PUBLIC:-47092}/oauth2/auth
+      - MANAGEMENTPORTAL_AUTHSERVER_JWKSURL=http://hydra:4445/admin/keys/hydra.jwt.access-token
+      - MANAGEMENTPORTAL_AUTHORIZATION_BACKEND=${E2E_AUTHZ_BACKEND:-token}
+      # The relay writes tuples whatever the backend, so Keto is filled before shadow/keto is switched on.
+      - MANAGEMENTPORTAL_AUTHORIZATION_KETO_READURL=http://keto:4466
+      - MANAGEMENTPORTAL_AUTHORIZATION_KETO_WRITEURL=http://keto:4467
+      - JAVA_OPTS=-Xmx768m

@@ -22,24 +22,45 @@ services:
     kratos:
       depends_on:
         - kratos-migrate
-      image: oryd/kratos:v1.0.0
+      image: oryd/kratos:v1.3.0
       ports:
         - "4433:4433" # public
         - "4434:4434" # admin, should be closed in production
       restart: unless-stopped
       environment:
         - DSN=postgres://ory:secret@postgresd-ory/kratos?sslmode=disable&max_conns=20&max_idle_conns=4
+        # MP webhooks; MP refuses calls without the shared key (MANAGEMENTPORTAL_IDENTITYSERVER_WEBHOOKAPIKEY) in the Authorization header,
+        # which Kratos redacts in its logs (a custom header name would be logged in plain text).
+        # Registration: 0 runs before the identity is stored (response.parse) and aborts sign-up when MP refuses;
+        # 1 runs after it is stored and creates the subject linked to the identity.
         - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_0_HOOK=web_hook
         - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_0_CONFIG_METHOD=POST
-        - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_0_CONFIG_URL=http://managementportal:8080/managementportal/api/webhook/kratos/subjects
-        - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_0_CONFIG_BODY=/etc/config/kratos/webhook_body.jsonnet
-        - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_0_CONFIG_RESPONSE_IGNORE=true
-        - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_1_HOOK=session
+        - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_0_CONFIG_URL=http://managementportal:8080/managementportal/api/webhook/kratos/subjects/validate
+        - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_0_CONFIG_BODY=file:///etc/config/kratos/webhook_body.jsonnet
+        - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_0_CONFIG_RESPONSE_PARSE=true
+        - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_0_CONFIG_AUTH_TYPE=api_key
+        - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_0_CONFIG_AUTH_CONFIG_NAME=Authorization
+        - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_0_CONFIG_AUTH_CONFIG_VALUE=${KRATOS_WEBHOOK_API_KEY:?set KRATOS_WEBHOOK_API_KEY to a random secret of at least 32 characters}
+        - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_0_CONFIG_AUTH_CONFIG_IN=header
+        - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_1_HOOK=web_hook
+        - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_1_CONFIG_METHOD=POST
+        - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_1_CONFIG_URL=http://managementportal:8080/managementportal/api/webhook/kratos/subjects
+        - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_1_CONFIG_BODY=file:///etc/config/kratos/webhook_body.jsonnet
+        - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_1_CONFIG_RESPONSE_IGNORE=false
+        - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_1_CONFIG_AUTH_TYPE=api_key
+        - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_1_CONFIG_AUTH_CONFIG_NAME=Authorization
+        - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_1_CONFIG_AUTH_CONFIG_VALUE=${KRATOS_WEBHOOK_API_KEY:?set KRATOS_WEBHOOK_API_KEY to a random secret of at least 32 characters}
+        - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_1_CONFIG_AUTH_CONFIG_IN=header
+        - SELFSERVICE_FLOWS_REGISTRATION_AFTER_PASSWORD_HOOKS_2_HOOK=session
         - SELFSERVICE_FLOWS_VERIFICATION_AFTER_HOOKS_0_HOOK=web_hook
         - SELFSERVICE_FLOWS_VERIFICATION_AFTER_HOOKS_0_CONFIG_METHOD=POST
-        - SELFSERVICE_FLOWS_VERIFICATION_AFTER_HOOKS_0_CONFIG_URL=http://managementportal:8080/managementportal/api/kratos/webhook/subjects/activate
-        - SELFSERVICE_FLOWS_VERIFICATION_AFTER_HOOKS_0_CONFIG_BODY=/etc/config/kratos/webhook_body.jsonnet
+        - SELFSERVICE_FLOWS_VERIFICATION_AFTER_HOOKS_0_CONFIG_URL=http://managementportal:8080/managementportal/api/webhook/kratos/subjects/activate
+        - SELFSERVICE_FLOWS_VERIFICATION_AFTER_HOOKS_0_CONFIG_BODY=file:///etc/config/kratos/webhook_body.jsonnet
         - SELFSERVICE_FLOWS_VERIFICATION_AFTER_HOOKS_0_CONFIG_RESPONSE_IGNORE=true
+        - SELFSERVICE_FLOWS_VERIFICATION_AFTER_HOOKS_0_CONFIG_AUTH_TYPE=api_key
+        - SELFSERVICE_FLOWS_VERIFICATION_AFTER_HOOKS_0_CONFIG_AUTH_CONFIG_NAME=Authorization
+        - SELFSERVICE_FLOWS_VERIFICATION_AFTER_HOOKS_0_CONFIG_AUTH_CONFIG_VALUE=${KRATOS_WEBHOOK_API_KEY:?set KRATOS_WEBHOOK_API_KEY to a random secret of at least 32 characters}
+        - SELFSERVICE_FLOWS_VERIFICATION_AFTER_HOOKS_0_CONFIG_AUTH_CONFIG_IN=header
       command: serve -c /etc/config/kratos/kratos.yml --dev --watch-courier
       volumes:
         - type: bind
@@ -50,7 +71,7 @@ services:
 
     kratos-migrate:
         image:
-            oryd/kratos:v1.0.0
+            oryd/kratos:v1.3.0
         environment:
             - DSN=postgres://ory:secret@postgresd-ory/kratos?sslmode=disable&max_conns=20&max_idle_conns=4
         volumes:
@@ -65,10 +86,50 @@ services:
         environment:
             - POSTGRES_USER=ory
             - POSTGRES_PASSWORD=secret
-            - POSTGRES_MULTIPLE_DATABASES=kratos,hydra
+            - POSTGRES_MULTIPLE_DATABASES=kratos,hydra,keto
         volumes:
             - pgdata:/var/lib/postgresql/data
             - ./etc/postgres/init-user-db.sh:/docker-entrypoint-initdb.d/init-user-db.sh
+
+    # Authorization (spec 5.1): MP writes tuples to the write API (4467) and, with
+    # MANAGEMENTPORTAL_AUTHORIZATION_BACKEND=shadow|keto, checks against the read API (4466).
+    # Neither API has authentication: keep both off the public network (no host ports here).
+    keto-migrate:
+        image: oryd/keto:v26.2.0
+        depends_on:
+          - postgresd-ory
+        environment:
+          - DSN=postgres://ory:secret@postgresd-ory/keto?sslmode=disable&max_conns=20&max_idle_conns=4
+        command: migrate up --yes -c /etc/config/keto/keto.yml
+        volumes:
+          - ./etc/keto:/etc/config/keto:ro
+          - ../../../radar-auth/src/main/resources/keto/radar.opl.ts:/etc/config/keto-opl/radar.opl.ts:ro
+        restart: on-failure
+
+    keto:
+        image: oryd/keto:v26.2.0
+        depends_on:
+          - keto-migrate
+        environment:
+          - DSN=postgres://ory:secret@postgresd-ory/keto?sslmode=disable&max_conns=20&max_idle_conns=4
+        command: serve -c /etc/config/keto/keto.yml
+        volumes:
+          - ./etc/keto:/etc/config/keto:ro
+          - ../../../radar-auth/src/main/resources/keto/radar.opl.ts:/etc/config/keto-opl/radar.opl.ts:ro
+        restart: on-failure
+
+    # The only public entry point in a deployment (spec 5.5): MP, Kratos public (registration blocked).
+    # Rules: one file per area in ./etc/oathkeeper, listed in oathkeeper.yml.
+    oathkeeper:
+        image: oryd/oathkeeper:v26.2.0
+        depends_on:
+          - kratos
+        command: serve -c /etc/config/oathkeeper/oathkeeper.yml
+        ports:
+          - "4455:4455" # proxy
+        volumes:
+          - ./etc/oathkeeper:/etc/config/oathkeeper:ro
+        restart: on-failure
 
     mailslurper:
         image: oryd/mailslurper:latest-smtps

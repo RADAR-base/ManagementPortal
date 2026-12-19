@@ -23,6 +23,7 @@
             "location": "Plaats",
             "startDate": "Startdatum",
             "projectStatus": "Project Status",
+            "projectStatus.fieldDescription": "Alleen LOPENDE projecten accepteren nieuwe deelnemers.",
             "endDate": "Einddatum",
             "projectAdmin": "Project Admin",
             "sourceType": "Source Type",

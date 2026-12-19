@@ -9,6 +9,7 @@
 package org.radarbase.management.security
 
 import org.radarbase.auth.authorization.AuthorityReference
+import org.radarbase.auth.authorization.ketoSubjectId
 import org.radarbase.auth.token.RadarToken
 import org.springframework.security.core.Authentication
 import org.springframework.security.core.GrantedAuthority
@@ -31,11 +32,13 @@ class RadarAuthentication(@param:Nonnull private val token: RadarToken) : Authen
     }
 
     override fun getName(): String {
-        return if (token.isClientCredentials) {
-            token.clientId!!
+        // user_name when present, else sub (same rule as the Keto caller id); never blank
+        val name = if (token.isClientCredentials) {
+            token.clientId?.takeIf { it.isNotBlank() }
         } else {
-            token.username!!
+            token.ketoSubjectId()
         }
+        return name ?: throw IllegalStateException("Token carries no usable principal name")
     }
 
     override fun getAuthorities(): Collection<GrantedAuthority> {

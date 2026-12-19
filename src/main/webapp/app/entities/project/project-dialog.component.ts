@@ -19,7 +19,7 @@ import { EventManager } from '../../shared/util/event-manager.service';
 import { SourceType, SourceTypeService } from '../source-type';
 import { ProjectPopupService } from './project-popup.service';
 
-import {GroupService, Organization, OrganizationService, Principal, Project, ProjectService} from '../../shared';
+import {GroupService, Organization, OrganizationService, Principal, Project, ProjectService, ProjectStatus} from '../../shared';
 import { ObservablePopupComponent } from '../../shared/util/observable-popup.component';
 
 @Component({
@@ -104,6 +104,8 @@ export class ProjectDialogComponent implements OnInit, OnDestroy {
         this.subscriptions.add(organizationSubscription);
 
         this.projectCopy = Object.assign({}, this.project)
+        // a project without status is treated as ONGOING by the server, so show and send it as such
+        this.projectCopy.projectStatus = this.projectCopy.projectStatus ?? ProjectStatus.ONGOING
         if(this.projectCopy.startDate) {
             this.startDate = this.formatter.parse(this.projectCopy.startDate.toString());
         }
