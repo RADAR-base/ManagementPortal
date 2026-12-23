@@ -7,10 +7,16 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.mockito.MockitoAnnotations
 import org.radarbase.auth.authentication.OAuthHelper
+import org.radarbase.auth.authorization.AuthorityReference
+import org.radarbase.auth.authorization.Permission
+import org.radarbase.auth.authorization.RoleAuthority
+import org.radarbase.auth.token.DataRadarToken
+import org.radarbase.auth.token.RadarToken
 import org.radarbase.management.ManagementPortalTestApp
 import org.radarbase.management.domain.SourceType
 import org.radarbase.management.repository.SourceDataRepository
 import org.radarbase.management.repository.SourceTypeRepository
+import org.radarbase.management.security.RadarAuthentication
 import org.radarbase.management.service.AuthService
 import org.radarbase.management.service.SourceTypeService
 import org.radarbase.management.service.mapper.SourceDataMapper
@@ -23,6 +29,7 @@ import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter
 import org.springframework.mock.web.MockFilterConfig
+import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.test.context.junit.jupiter.SpringExtension
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders
@@ -30,6 +37,8 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
 import org.springframework.test.web.servlet.setup.StandaloneMockMvcBuilder
 import org.springframework.transaction.annotation.Transactional
+import java.time.Duration
+import java.time.Instant
 import javax.servlet.ServletException
 
 /**
@@ -48,7 +57,7 @@ internal class SourceTypeResourceIntTest(
     @Autowired private val jacksonMessageConverter: MappingJackson2HttpMessageConverter,
     @Autowired private val pageableArgumentResolver: PageableHandlerMethodArgumentResolver,
     @Autowired private val exceptionTranslator: ExceptionTranslator,
-    @Autowired private val authService: AuthService
+    @Autowired private val authService: AuthService,
 ) {
     private lateinit var restSourceTypeMockMvc: MockMvc
     private lateinit var sourceType: SourceType
@@ -461,6 +470,96 @@ internal class SourceTypeResourceIntTest(
         // Validate no change in sourceData database size
         sourceDataList = sourceDataRepository.findAll()
         Assertions.assertThat(sourceDataList).hasSize(sensorsSizeBeforeUpdate + 1)
+    }
+
+    @Test
+    @Transactional
+    @Throws(Exception::class)
+    fun organizationAdminCanReadSourceTypes() = withOrganizationAdmin { orgAdminMockMvc ->
+        sourceTypeRepository.saveAndFlush(sourceType)
+
+        orgAdminMockMvc.perform(MockMvcRequestBuilders.get("/api/source-types"))
+            .andExpect(MockMvcResultMatchers.status().isOk())
+            .andExpect(
+                MockMvcResultMatchers.jsonPath("$.[*].id")
+                    .value<Iterable<Int?>>(Matchers.hasItem(sourceType.id!!.toInt()))
+            )
+        orgAdminMockMvc.perform(
+            MockMvcRequestBuilders.get("/api/source-types/{producer}", sourceType.producer)
+        )
+            .andExpect(MockMvcResultMatchers.status().isOk())
+        orgAdminMockMvc.perform(
+            MockMvcRequestBuilders.get(
+                "/api/source-types/{producer}/{model}",
+                sourceType.producer, sourceType.model
+            )
+        )
+            .andExpect(MockMvcResultMatchers.status().isOk())
+        orgAdminMockMvc.perform(
+            MockMvcRequestBuilders.get(
+                "/api/source-types/{producer}/{model}/{version}",
+                sourceType.producer, sourceType.model, sourceType.catalogVersion
+            )
+        )
+            .andExpect(MockMvcResultMatchers.status().isOk())
+            .andExpect(MockMvcResultMatchers.jsonPath("$.id").value(sourceType.id!!.toInt()))
+    }
+
+    @Test
+    @Transactional
+    @Throws(Exception::class)
+    fun organizationAdminCannotModifySourceTypes() = withOrganizationAdmin { orgAdminMockMvc ->
+        sourceTypeRepository.saveAndFlush(sourceType)
+        val databaseSizeBefore = sourceTypeRepository.findAll().size
+
+        val newSourceTypeDto = sourceTypeMapper.sourceTypeToSourceTypeDTO(createEntity())
+        orgAdminMockMvc.perform(
+            MockMvcRequestBuilders.post("/api/source-types")
+                .contentType(TestUtil.APPLICATION_JSON_UTF8)
+                .content(TestUtil.convertObjectToJsonBytes(newSourceTypeDto))
+        )
+            .andExpect(MockMvcResultMatchers.status().isForbidden())
+
+        orgAdminMockMvc.perform(
+            MockMvcRequestBuilders.delete(
+                "/api/source-types/{producer}/{model}/{version}",
+                sourceType.producer, sourceType.model, sourceType.catalogVersion
+            )
+        )
+            .andExpect(MockMvcResultMatchers.status().isForbidden())
+
+        Assertions.assertThat(sourceTypeRepository.findAll()).hasSize(databaseSizeBefore)
+    }
+
+    private fun organizationAdminToken(): RadarToken = DataRadarToken(
+        subject = "org-admin",
+        username = "org-admin",
+        roles = setOf(AuthorityReference(RoleAuthority.ORGANIZATION_ADMIN, "some-organization")),
+        scopes = Permission.scopes().toSet(),
+        grantType = "password",
+        expiresAt = Instant.now() + Duration.ofMinutes(30),
+    )
+
+    /**
+     * Runs [block] with an organization admin as the authenticated user. [AuthService] reads the
+     * token from the security context, so the bearer-token filter is left out here: it would
+     * replace the context with the default SYS_ADMIN token.
+     */
+    private fun withOrganizationAdmin(block: (MockMvc) -> Unit) {
+        val orgAdminMockMvc = MockMvcBuilders.standaloneSetup(
+            SourceTypeResource(sourceTypeService, sourceTypeRepository, authService)
+        )
+            .setCustomArgumentResolvers(pageableArgumentResolver)
+            .setControllerAdvice(exceptionTranslator)
+            .setMessageConverters(jacksonMessageConverter)
+            .build()
+        SecurityContextHolder.getContext().authentication =
+            RadarAuthentication(organizationAdminToken())
+        try {
+            block(orgAdminMockMvc)
+        } finally {
+            SecurityContextHolder.clearContext()
+        }
     }
 
     companion object {
