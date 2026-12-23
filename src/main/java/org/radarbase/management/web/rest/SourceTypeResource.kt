@@ -132,7 +132,7 @@ class SourceTypeResource(
     fun getAllSourceTypes(
         @PageableDefault(page = 0, size = Int.MAX_VALUE) pageable: Pageable?
     ): ResponseEntity<List<SourceTypeDTO>> {
-        authService.checkPermission(Permission.SOURCETYPE_READ)
+        authService.checkScope(Permission.SOURCETYPE_READ)
         val page = sourceTypeService.findAll(pageable!!)
         val headers = PaginationUtil
             .generatePaginationHttpHeaders(page, "/api/source-types")
@@ -151,7 +151,7 @@ class SourceTypeResource(
         NotAuthorizedException::class
     )
     fun getSourceTypes(@PathVariable producer: String?): ResponseEntity<List<SourceTypeDTO>> {
-        authService.checkPermission(Permission.SOURCETYPE_READ)
+        authService.checkScope(Permission.SOURCETYPE_READ)
         return ResponseEntity.ok(sourceTypeService.findByProducer(producer!!))
     }
 
@@ -175,7 +175,7 @@ class SourceTypeResource(
         @PathVariable producer: String?,
         @PathVariable model: String?
     ): ResponseEntity<List<SourceTypeDTO>> {
-        authService.checkPermission(Permission.SOURCETYPE_READ)
+        authService.checkScope(Permission.SOURCETYPE_READ)
         return ResponseEntity.ok(
             sourceTypeService.findByProducerAndModel(
                 producer!!, model!!
@@ -203,7 +203,7 @@ class SourceTypeResource(
         @PathVariable producer: String?,
         @PathVariable model: String?, @PathVariable version: String?
     ): ResponseEntity<SourceTypeDTO> {
-        authService.checkPermission(Permission.SOURCETYPE_READ)
+        authService.checkScope(Permission.SOURCETYPE_READ)
         return ResponseUtil.wrapOrNotFound(
             Optional.ofNullable(
                 sourceTypeService.findByProducerAndModelAndVersion(producer!!, model!!, version!!)
