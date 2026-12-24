@@ -3,6 +3,7 @@ package org.radarbase.management.service
 import org.radarbase.management.domain.SourceType
 import org.radarbase.management.repository.SourceDataRepository
 import org.radarbase.management.repository.SourceTypeRepository
+import org.radarbase.management.security.Constants
 import org.radarbase.management.service.catalog.CatalogSourceData
 import org.radarbase.management.service.catalog.CatalogSourceType
 import org.radarbase.management.service.dto.ProjectDTO
@@ -164,77 +165,105 @@ class SourceTypeService(
     }
 
     /**
-     * Converts given [CatalogSourceType] to [SourceType] and saves it to the databse
-     * after validations.
+     * Converts given [CatalogSourceType] to [SourceType] and saves it to the database
+     * after validations. Source-types that already exist are not changed, but any of their
+     * catalogue source data that is missing from the database is added, so that source data
+     * that failed to import earlier is filled in on the next import.
      * @param catalogSourceTypes list of source-type from catalogue-server.
      */
     @Transactional
     fun saveSourceTypesFromCatalogServer(catalogSourceTypes: List<CatalogSourceType>) {
         for (catalogSourceType in catalogSourceTypes) {
-            var sourceType = catalogSourceTypeMapper
+            val mappedSourceType = catalogSourceTypeMapper
                 .catalogSourceTypeToSourceType(catalogSourceType)
-            if (!isSourceTypeValid(sourceType)) {
+            if (!isSourceTypeValid(mappedSourceType)) {
                 continue
             }
+            val sourceTypeKey = mappedSourceType!!.producer +
+                    "_" + mappedSourceType.model +
+                    "_" + mappedSourceType.catalogVersion
 
-            // check whether a source-type is already available with given config
-            if (sourceTypeRepository.hasOneByProducerAndModelAndVersion(
-                    sourceType!!.producer!!, sourceType.model!!,
-                    sourceType.catalogVersion!!
-                )
-            ) {
-                // skip for existing source-types
-                log.info(
-                    "Source-type {} is already available ", sourceType.producer
-                            + "_" + sourceType.model
-                            + "_" + sourceType.catalogVersion
-                )
-            } else {
-                try {
-                    // create new source-type
-                    sourceType = sourceTypeRepository.save(sourceType)
-
-                    // create source-data for the new source-type
-                    for (catalogSourceData in catalogSourceType.data!!) {
-                        saveSourceData(sourceType, catalogSourceData)
-                    }
-                } catch (ex: RuntimeException) {
-                    log.error("Failed to import source type {}", sourceType, ex)
+            try {
+                val existingSourceType = sourceTypeRepository
+                    .findOneWithEagerRelationshipsByProducerAndModelAndVersion(
+                        mappedSourceType.producer!!,
+                        mappedSourceType.model!!,
+                        mappedSourceType.catalogVersion!!,
+                    )
+                val sourceType = if (existingSourceType != null) {
+                    log.info(
+                        "Source-type {} is already available, adding missing source data only",
+                        sourceTypeKey,
+                    )
+                    existingSourceType
+                } else {
+                    sourceTypeRepository.save(mappedSourceType)
                 }
+
+                val added = saveMissingSourceData(sourceType, catalogSourceType.data.orEmpty())
+                if (added > 0) {
+                    log.info("Imported {} source data for source-type {}", added, sourceTypeKey)
+                }
+            } catch (ex: RuntimeException) {
+                log.error("Failed to import source type {}", sourceTypeKey, ex)
             }
         }
         log.info("Completed source-type import from catalog-server")
     }
 
-    private fun saveSourceData(sourceType: SourceType?, catalogSourceData: CatalogSourceData?) {
-        try {
+    /**
+     * Saves the source data of [catalogSourceData] that is not yet in the database for
+     * [sourceType]. Entries are checked against the database constraints before saving,
+     * because a failed save would roll back the whole import transaction.
+     * @return the number of source data saved.
+     */
+    private fun saveMissingSourceData(
+        sourceType: SourceType,
+        catalogSourceData: List<CatalogSourceData>,
+    ): Int {
+        var added = 0
+        for (catalogData in catalogSourceData) {
             val sourceData = catalogSourceDataMapper
-                .catalogSourceDataToSourceData(catalogSourceData)
-                ?: return
-            if (sourceData.sourceDataType.isNullOrBlank()) {
+                .catalogSourceDataToSourceData(catalogData)
+                ?: continue
+            val sourceDataType = sourceData.sourceDataType
+            if (sourceDataType.isNullOrBlank()) {
                 log.warn(
-                    "Catalog source data has no type (source-type: {}). Skipping import.",
-                    sourceType?.name
+                    "Catalog source data {} of source-type {} has no type. Skipping import.",
+                    catalogData.topic, sourceType.name,
                 )
-                return
+                continue
             }
             // sourceDataName should be unique
             // generated by combining sourceDataType and source-type configs
-            sourceData.sourceDataName(
-                sourceType!!.producer
-                        + "_" + sourceType.model
-                        + "_" + sourceType.catalogVersion
-                        + "_" + sourceData.sourceDataType
-            )
+            val sourceDataName = sourceType.producer +
+                    "_" + sourceType.model +
+                    "_" + sourceType.catalogVersion +
+                    "_" + sourceDataType
+            if (!ENTITY_ID_PATTERN.matches(sourceDataName)) {
+                log.warn(
+                    "Source data name {} contains unsupported characters. Skipping import.",
+                    sourceDataName,
+                )
+                continue
+            }
+            // Also finds source data saved earlier in this import, because the query
+            // flushes pending inserts first.
+            if (sourceDataRepository.findOneBySourceDataName(sourceDataName) != null) {
+                log.debug("Source data {} is already available", sourceDataName)
+                continue
+            }
+            sourceData.sourceDataName(sourceDataName)
             sourceData.sourceType(sourceType)
             sourceDataRepository.save(sourceData)
-        } catch (ex: RuntimeException) {
-            log.error("Failed to import source data {}", catalogSourceData, ex)
+            added++
         }
+        return added
     }
 
     companion object {
         private val log = LoggerFactory.getLogger(SourceTypeService::class.java)
+        private val ENTITY_ID_PATTERN = Regex(Constants.ENTITY_ID_REGEX)
         private fun isSourceTypeValid(sourceType: SourceType?): Boolean {
             if (sourceType!!.producer == null) {
                 log.warn(
