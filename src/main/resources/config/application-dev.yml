@@ -96,6 +96,8 @@ managementportal:
     common:
         baseUrl: http://localhost:8080 # Modify according to your server's URL
         managementPortalBaseUrl: http://localhost:8080/managementportal
+        consoleBaseUrl: http://localhost:8080/radarbase-console
+        useConsole: true
         privacyPolicyUrl: http://info.thehyve.nl/radar-cns-privacy-policy
         adminPassword: admin
         activationKeyTimeoutInSeconds: 86400 # 1 day

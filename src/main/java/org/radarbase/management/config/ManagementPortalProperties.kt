@@ -64,11 +64,20 @@ data class ManagementPortalProperties @ConstructorBinding constructor(
         val privacyPolicyUrl: String,
         val adminPassword: String,
         val activationKeyTimeoutInSeconds: Int,
+        /** Base URL of radar-console, used in email links when [useConsole] is true. */
+        val consoleBaseUrl: String = "",
+        /** Whether email links should point to radar-console instead of the portal. */
+        val useConsole: Boolean = false,
     )
 
     data class CatalogueServer @ConstructorBinding constructor(
         val enableAutoImport: Boolean,
         val serverUrl: String,
+        /**
+         * Source types to import from the catalogue server, as `producer_model_version`.
+         * Imports all source types if null or empty.
+         */
+        val availableSourceTypes: List<String>? = null,
     )
 
     data class Account @ConstructorBinding constructor(
